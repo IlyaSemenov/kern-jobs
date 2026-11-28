@@ -31,7 +31,7 @@ The worker reserves the heartbeat connection from the pool of its driver ([Drive
 
 A worker runs the jobs of the tasks of its manifest, which `toWorkerTasks` turns into the tasks of the runtime:
 
-- `task.implement(handler)` pairs a task with the handler of its jobs, which gets the payload of the job and a context: the signal of [Leases](#leases) and the metadata of the job, its id, its scope (`null` for the empty scope), the number of the attempt from 1, `maxAttempts`, its key, and its queue.
+- `task.implement(handler)` pairs a task with the handler of its jobs, which gets the payload of the job and a context: the signal of [Leases](#leases) and the metadata of the job, its id, its scope (`null` for the empty scope), the number of the attempt from 1, `maxAttempts`, its priority, which a handler passes to the jobs that it enqueues for its own work, its key, and its queue.
   Its option `onFailure`, a handler of the terminal failures of the jobs of the task, gives the implementation the implementation of its failure task as `failure`, and so the [failure jobs](failure-jobs.md) that its claims stamp; a wrapper of an implementation must keep `failure`, such as by spreading the implementation.
 - `defineManifest({ tasks, schedules })` takes an array of task implementations and an optional array of schedules.
   It copies and freezes both arrays and freezes the manifest.
@@ -75,7 +75,7 @@ Before its first claim, the worker checks that its schema has applied the migrat
 ## Readiness
 
 `ready` of a worker resolves once it has checked its schema and a claim cycle has returned without an error.
-The cycle checks that the heartbeat is healthy and then sends at least one claim statement on the pool, which proves the database, the schema, and a connection of the pool beside the one that the heartbeat holds.
+The cycle checks that the heartbeat is healthy and then sends at least one statement on the pool, its first peek ([Claiming](claiming.md#claim-cycle)), which proves the database, the schema, and a connection of the pool beside the one that the heartbeat holds.
 A worker without tasks sends `select 1` on the pool instead, until it is ready.
 The worker becomes ready once such a statement has returned and the heartbeat is healthy, at that return or at the next successful heartbeat, which may come while every slot runs a job.
 
@@ -94,10 +94,10 @@ The worker becomes ready once such a statement has returned and the heartbeat is
 ## Claiming
 
 - The worker claims only while its heartbeat is healthy: the latest heartbeat succeeded, so its session held the lock of the id then, and none has been in flight for longer than the heartbeat interval.
-  It checks this again before each claim statement of a cycle and ends the cycle when the heartbeat fails or the worker stops.
+  It checks this again before each statement of a cycle after the first and ends the cycle when the heartbeat fails or the worker stops.
 - Its first claim cycle with a healthy heartbeat first returns the active jobs of its id in the session of the heartbeat, in batches of 100: a batch that returns a row is followed by another, which tries again the rows whose keys a producer held, and a batch that returns none ends the return ([Leases](leases.md#jobs-of-an-ended-worker)); then it checks the stop and the heartbeat again before it claims.
   A cycle whose return fails is reported as a failed claim cycle, and the next one returns them again.
-- A claim cycle fills the free slots, and each claim starts its handler as soon as its statement returns ([Claiming](claiming.md#claim-cycle)), unless:
+- A claim cycle fills the free slots, from the highest priority of ready jobs down, and each claim starts its handler as soon as its statement returns ([Claiming](claiming.md#claim-cycle)), unless:
   - `stop` has given up, at its timeout or by `force`: the worker sends nothing, and the job returns after its lease;
   - `stop` has begun: the worker requeues the job with its attempt given back, also when the deadline of its lease has passed too;
   - the deadline of its lease, the abort margin before its end, passed before its statement returned: the worker fails the job as by an error of its handler, `lease confirmation deadline passed before the handler started`, with the backoff of its task, and reports it, since a handler would start aborted, and the attempt counts, so that a claim statement that is always this slow cannot return the job forever.

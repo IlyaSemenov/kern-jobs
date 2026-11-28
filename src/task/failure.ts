@@ -45,6 +45,7 @@ export interface JobFailure<Payload = unknown> {
     /** Number of the attempt that failed, from 1. */
     attempt: number
     maxAttempts: number
+    priority: number
     key: string | null
     queue: string | null
   }

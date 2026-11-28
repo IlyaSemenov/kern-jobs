@@ -40,7 +40,7 @@ The claim stamps its row for a failure job, rather than an enqueue or a scan of 
 
 It reads the stamp and the claim id of the row before the statement clears the claim, and inserts only for rows that the statement makes `failed`.
 
-The failure job is a fresh pending job: the failure task of the task of the failed row, the stamped budget, the scope of the failed row, a null key and queue, the key mode `replace`, `attempts` 0, and `run_at`, `window_started_at`, and `created_at` at the `failed_at` of the failure.
+The failure job is a fresh pending job: the failure task of the task of the failed row, the stamped budget, the scope and the priority of the failed row, a null key and queue, the key mode `replace`, `attempts` 0, and `run_at`, `window_started_at`, and `created_at` at the `failed_at` of the failure.
 A null key and queue cannot meet the unique indexes of pending keys and active queues, so the insert never conflicts, and no deduplication index is needed: only the transaction that commits the guarded transition of a claim from active inserts, a fail after an unknown commit finds the claim gone, and a statement that rolls back, such as a reaper batch before its per-row redo, inserts nothing.
 
 An insert that PostgreSQL rejects rejects its statement, so the rows of that statement stay active: fail reports the rejection and retries it as a settlement, and the reaper reports the rejection as a failed round, which keeps the rows that its earlier statements returned, such as of a per-row redo ([Leases](leases.md#reaper)).
@@ -61,7 +61,7 @@ The `JobFailure`, a type of the main entry, is built in SQL from the stored row,
 - `reason`: the reason of the failure.
 - `error.message`: the `last_error` that the failure wrote; the stack, the cause, and the class of an error are not kept.
 - `failedAt`: `failed_at` in ISO 8601 in UTC with milliseconds, truncated, by `to_char` of the time at UTC, independent of `TimeZone` and `DateStyle`.
-- `job`: the id as text, the task, the scope with `null` for the empty scope, the attempt, `maxAttempts`, the key, and the queue of the failed row.
+- `job`: the id as text, the task, the scope with `null` for the empty scope, the attempt, `maxAttempts`, the priority, the key, and the queue of the failed row.
 - `payload`: the stored payload, omitted only when it is SQL NULL, so a JSON `null` and the nulls inside it stay; of a batch, the items that its [partial failures](settlement.md#partial-failure-of-a-batch) kept, which the statement of the failure sets.
   The type gives it as the payload type of the task, required, since a field that is optional only for a payload type that admits `undefined` would make a task of some payload no `Task<string, unknown>` ([Producer](producer.md#task-definitions)).
 

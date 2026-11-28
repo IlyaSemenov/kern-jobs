@@ -1,4 +1,4 @@
-// Randomized real-time run of worker runtimes: concurrent producers in transactions with domain writes, four workers whose handlers fail, run long, or ignore the abort, and faults injected into the workers: terminated backends of their pools and heartbeat connections, and heartbeat partitions longer than a lease.
+// Randomized real-time run of worker runtimes: concurrent producers in transactions with domain writes at a few priorities, four workers whose handlers fail, run long, or ignore the abort, and faults injected into the workers: terminated backends of their pools and heartbeat connections, and heartbeat partitions longer than a lease.
 // Doomed jobs fail for good with a failure task, by their handlers or by the faults, and their failure jobs fail on their own while the faults run.
 // Checks, as handlers and settlement outcomes show them:
 // - the last domain write of every key was observed by a handler that returned and whose settlement outcome is `completed` or `unknown`;
@@ -156,15 +156,18 @@ test(`fuzz seed ${SEED}`, async () => {
       const roll = random.float()
       const queued = roll < 0.2
       const doomed = !queued && roll < 0.3
+      // A few levels, so that claims go level by level and merges and failures carry priorities.
+      const priority = random.int(-1, 1)
       await c.query`begin`
       if (doomed) {
         // A budget of one or two attempts, so that handlers and faults fail them for good.
-        await enqueue(c, testSchema.table, { task: "d", maxAttempts: random.int(1, 2) })
+        await enqueue(c, testSchema.table, { task: "d", maxAttempts: random.int(1, 2), priority })
       } else if (queued) {
         await enqueue(c, testSchema.table, {
           task: "q",
           queue: `q${random.int(0, 2)}`,
           maxAttempts: 50,
+          priority,
         })
       } else {
         const key = KEYS[random.int(0, KEYS.length - 1)]!
@@ -181,6 +184,7 @@ test(`fuzz seed ${SEED}`, async () => {
           ...DEBOUNCE,
           payload: key,
           maxAttempts: 50,
+          priority,
         })
       }
       await sleep(random.float() * 8)

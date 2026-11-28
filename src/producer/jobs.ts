@@ -100,7 +100,7 @@ export interface Jobs {
    * The key comes from `overrides.key`, `withKey` of the task, or the options of `defineTask`.
    * The job takes items until a worker claims it or it has `maxItems`; the items that do not fit go to new jobs, full ones due at once and at most one partial one, which takes the items of later enqueues.
    * Resolves to `{ id, created }` of each job that took items, in the order of the items: the pending job of the key first, with `created: false`, if it took items, then the new jobs; `[]` for no items, without calling the client.
-   * It rejects with `TypeError` for a task that is not a batch task, for items without a key or whose keys of `withKey` differ, for an override other than `key`, and for `keyMode: "keep"` of the task.
+   * It rejects with `TypeError` for a task that is not a batch task, for items without a key or whose keys of `withKey` differ, for an override other than `key` and `priority`, and for `keyMode: "keep"` of the task.
    */
   enqueueItems<I>(
     task: BatchTask<string, I>,

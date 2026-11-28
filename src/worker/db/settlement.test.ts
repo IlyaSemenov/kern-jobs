@@ -42,7 +42,7 @@ test("complete matches both bigint ids beyond the safe integer range", async () 
     alter table ${schema.job} alter column id restart with ${literal(id)}`
   await testSchema.conn.query`select ${schema.claimSeq.setval(claimId, false)}`
   await enqueue(testSchema.conn, testSchema.table, { task: "t" })
-  const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1 }))
+  const claim = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1 }))
   expect([claim.id, claim.claimId]).toEqual([String(id), String(claimId)])
   expect(await complete(testSchema.db, { ...claim, claimId: String(claimId - 1n) })).toBe(false)
   expect(await complete(testSchema.db, claim)).toBe(true)
@@ -58,7 +58,7 @@ async function activeWithPending(o: { maxAttempts?: number; mode?: KeyMode } = {
     mode: o.mode,
     now: T(0),
   })
-  const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+  const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
   const b = await enqueue(testSchema.conn, testSchema.table, {
     task: "t",
     key: "k",
@@ -101,7 +101,7 @@ describe("last attempt and terminal error", () => {
       payload: "a",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const b = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
@@ -144,7 +144,7 @@ describe("last attempt and terminal error", () => {
 
   test("without a competitor: pending with its key, run_at = not_before = now + backoff", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     expect(await failA(a)).toBe("retry")
     const row = only(await jobs(testSchema.conn.query))
     expect([
@@ -163,7 +163,7 @@ describe("last attempt and terminal error", () => {
       key: "k",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const b = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       scope: "b",
@@ -181,7 +181,7 @@ describe("last attempt and terminal error", () => {
 
   test("fail with a stale claim: fenced, and the row does not change", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     expect(await failA({ ...a, claimId: "0" })).toBe("fenced")
     expect((await jobs(testSchema.conn.query))[0]!.state).toBe("active")
   })
@@ -196,7 +196,7 @@ describe("merge policy is read from the rows, not from the caller", () => {
       mode: "replace",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
@@ -218,7 +218,7 @@ describe("merge policy is read from the rows, not from the caller", () => {
       mode: "keep",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const b = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
@@ -257,7 +257,7 @@ describe("uniqueness of pending keys during a retry", () => {
       payload: "a",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     await failA(a)
     return a
   }
@@ -336,7 +336,7 @@ describe("attempt budget", () => {
           now: T(100 * i + e),
         })
       const a = only(
-        await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(100 * i + 50) }),
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(100 * i + 50) }),
       )
       expect(a.job.attempts).toBe(i + 1)
       outcomes.push(
@@ -356,7 +356,9 @@ describe("attempt budget", () => {
   test("superseding does not move attempts: B starts its own budget from zero", async () => {
     const { a, b } = await activeWithPending({ maxAttempts: 2 })
     expect(await failA(a)).toBe("superseded")
-    const claimB = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(20) }))
+    const claimB = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(20) }),
+    )
     expect([claimB.id, claimB.job.attempts]).toEqual([b.id, 1])
   })
 
@@ -368,7 +370,7 @@ describe("attempt budget", () => {
       maxAttempts: 5,
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     await failA(a, { backoff: 0 })
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -376,7 +378,9 @@ describe("attempt budget", () => {
       maxAttempts: 1,
       now: T(3),
     })
-    const again = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(3) }))
+    const again = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(3) }),
+    )
     expect([again.job.attempts, again.job.maxAttempts]).toEqual([2, 1])
     expect(await failA(again, { now: T(4) })).toBe("failed")
   })
@@ -393,9 +397,13 @@ describe("requeue", () => {
       maxAttempts: 2,
       now: T(0),
     })
-    const first = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const first = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }),
+    )
     await failA(first, { backoff: 0, now: T(0) })
-    const last = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) }))
+    const last = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) }),
+    )
     expect(last.job.attempts).toBe(2)
     expect(await requeueA(last)).toBe("requeued")
     const row = only(await jobs(testSchema.conn.query))
@@ -433,7 +441,7 @@ describe("requeue", () => {
       payload: "a",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const stats = { uniqueViolations: 0 }
     let once = false
     const outcome = await requeue(
@@ -462,12 +470,101 @@ describe("requeue", () => {
 
   test("with a stale claim: fenced, and the row does not change", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     expect(await requeueA({ ...a, claimId: "0" })).toBe("fenced")
     expect((await jobs(testSchema.conn.query)).map(r => [r.state, r.attempts])).toEqual([
       ["active", 1],
     ])
   })
+})
+
+describe("priorities", () => {
+  /** A of priority `a` is active, and B of priority `b` is pending with the same key in mode `mode`. */
+  async function activeWithPendingAt(a: number, b: number, mode: KeyMode) {
+    await enqueue(testSchema.conn, testSchema.table, {
+      task: "t",
+      key: "k",
+      priority: a,
+      now: T(0),
+    })
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: a, ...W, limit: 1, now: T(0) }),
+    )
+    await enqueue(testSchema.conn, testSchema.table, {
+      task: "t",
+      key: "k",
+      mode,
+      delay: 10,
+      maxWait: 60,
+      priority: b,
+      now: T(1),
+    })
+    return claim
+  }
+
+  const settlements = {
+    fail: (claim: Claim) => failA(claim),
+    requeue: (claim: Claim) => requeue(testSchema.db, claim, { now: T(2) }),
+  }
+
+  for (const [name, settle] of Object.entries(settlements)) {
+    test(`${name} with B in keep returns A with the higher priority of the two`, async () => {
+      for (const [a, b] of [
+        [1, 3],
+        [3, 1],
+      ] as const) {
+        await testSchema.conn.query`delete from ${schema.job}`
+        const claim = await activeWithPendingAt(a, b, "keep")
+        expect(await settle(claim)).toBe("replaced-pending")
+        expect((await jobs(testSchema.conn.query)).map(r => [r.id, r.priority])).toEqual([
+          [claim.id, 3],
+        ])
+      }
+    })
+
+    for (const mode of ["replace", "debounce"] as const) {
+      test(`${name} with B in ${mode} raises B to the priority of A, and leaves a higher one`, async () => {
+        for (const [a, b] of [
+          [3, 1],
+          [1, 3],
+        ] as const) {
+          await testSchema.conn.query`delete from ${schema.job}`
+          const claim = await activeWithPendingAt(a, b, mode)
+          expect(await settle(claim)).toBe("superseded")
+          expect((await jobs(testSchema.conn.query)).map(r => r.priority)).toEqual([3])
+        }
+      })
+    }
+
+    test(`${name} without a competitor, or of a batch job beside its open batch, keeps the priority of the row`, async () => {
+      await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", priority: 2 })
+      const claim = only(await claimPlain(testSchema.conn.query, { level: 2, ...W, limit: 1 }))
+      await settle(claim)
+      await enqueueItems(testSchema.conn, testSchema.table, {
+        task: "b",
+        key: "",
+        maxItems: 3,
+        payload: [1],
+        priority: -2,
+      })
+      const batch = only(
+        await claimPlain(testSchema.conn.query, { level: -2, ...W, tasks: ["b"], limit: 1 }),
+      )
+      await enqueueItems(testSchema.conn, testSchema.table, {
+        task: "b",
+        key: "",
+        maxItems: 3,
+        payload: [2],
+        priority: 1,
+      })
+      await settle(batch)
+      expect((await jobs(testSchema.conn.query)).map(r => [r.task, r.state, r.priority])).toEqual([
+        ["t", "pending", 2],
+        ["b", "pending", -2],
+        ["b", "pending", 1],
+      ])
+    })
+  }
 })
 
 describe("batches", () => {
@@ -488,7 +585,13 @@ describe("batches", () => {
     const failureMaxAttempts: Record<string, number> =
       o.failureMaxAttempts === undefined ? {} : { t: o.failureMaxAttempts }
     const a = only(
-      await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0), failureMaxAttempts }),
+      await claimPlain(testSchema.conn.query, {
+        level: 0,
+        ...W,
+        limit: 1,
+        now: T(0),
+        failureMaxAttempts,
+      }),
     )
     const [b] = await append([2, 3], T(1))
     return { a, b: b!, append }
@@ -520,7 +623,7 @@ describe("batches", () => {
     )
     // A later enqueue appends to the successor, and the retried batch runs again with its own items.
     expect(await append([4], T(3))).toEqual([{ id: b.id, created: false }])
-    const claims = await claimPlain(testSchema.conn.query, { ...W, limit: 2, now: T(32) })
+    const claims = await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 2, now: T(32) })
     expect(claims.map(claim => [claim.id, claim.job.payload, claim.job.attempts])).toEqual([
       [b.id, [2, 3, 4], 1],
       [a.id, [1], 2],
@@ -565,7 +668,13 @@ describe("batches", () => {
     const failureMaxAttempts: Record<string, number> =
       o.failureMaxAttempts === undefined ? {} : { t: o.failureMaxAttempts }
     return only(
-      await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0), failureMaxAttempts }),
+      await claimPlain(testSchema.conn.query, {
+        level: 0,
+        ...W,
+        limit: 1,
+        now: T(0),
+        failureMaxAttempts,
+      }),
     )
   }
 
@@ -599,7 +708,9 @@ describe("batches", () => {
   test("requeue with items keeps only those items with the attempt given back and the error of the latest failure", async () => {
     const first = await claimedBatch([1, 2, 3])
     await failA(first, { items: [0, 2], error: "2 failed", backoff: 0, now: T(0) })
-    const second = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) }))
+    const second = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) }),
+    )
     expect(second.job.payload).toEqual([1, 3])
     expect(await requeue(testSchema.db, second, { items: [1], now: T(2) })).toBe("requeued")
     const row = only(await jobs(testSchema.conn.query))
@@ -615,7 +726,9 @@ describe("batches", () => {
   test("fail with items of a stale claim, after the reaper returned the batch and another claim took it, is fenced and keeps the payload", async () => {
     const stale = await claimedBatch([1, 2, 3])
     expect(await reap(testSchema.conn.query, { now: T(61) })).toHaveLength(1)
-    const current = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(61) }))
+    const current = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(61) }),
+    )
     expect(await failA(stale, { items: [0] })).toBe("fenced")
     const row = only(await jobs(testSchema.conn.query))
     expect([row.state, row.claimId, row.payload]).toEqual(["active", current.claimId, [1, 2, 3]])
@@ -631,7 +744,9 @@ describe("batches", () => {
         payload: "a",
         now: T(0),
       })
-      const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+      const a = only(
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }),
+      )
       const [b] = await enqueueItems(testSchema.conn, testSchema.table, {
         task: "t",
         key: "",
@@ -660,7 +775,7 @@ describe("races of the return to pending with enqueues", () => {
       payload: "a",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const stats = { uniqueViolations: 0 }
     let once = false
     const outcome = await fail(
@@ -702,7 +817,7 @@ describe("races of the return to pending with enqueues", () => {
       const workerPid = await getBackendPid(worker)
       const producer = await testSchema.connect()
       const a = only(
-        await claimPlain(testSchema.db.$queryOn(worker), { ...W, limit: 1, now: T(0) }),
+        await claimPlain(testSchema.db.$queryOn(worker), { level: 0, ...W, limit: 1, now: T(0) }),
       )
       await producer.query`begin`
       await enqueue(producer, testSchema.table, { task: "t", key: "k", payload: "b", now: T(1) })
@@ -735,7 +850,7 @@ describe("races of the return to pending with enqueues", () => {
       now: T(0),
     })
     const producer = await testSchema.connect()
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     let event: Promise<{ id: string; created: boolean }> | undefined
     const outcome = await fail(testSchema.db, a, {
       error: "boom",
@@ -762,7 +877,7 @@ describe("races of the return to pending with enqueues", () => {
 
   test("fail runs at READ COMMITTED, on which these races rely, also where the default isolation is higher", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const a = only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const serializable = testSchema.createDb({ defaultIsolation: "serializable" })
     let isolation: string | null | undefined
     const outcome = await fail(serializable, a, {
@@ -813,6 +928,7 @@ describe("settlements of different handlers on one driver", () => {
     })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", payload: "b", now: T(0) })
     const claims = await claimPlain(testSchema.db.$queryOn(testSchema.driver), {
+      level: 0,
       ...W,
       limit: 2,
       now: T(0),
@@ -838,7 +954,12 @@ describe("settlements of different handlers on one driver", () => {
       now: T(0),
     })
     const a = only(
-      await claimPlain(testSchema.db.$queryOn(testSchema.driver), { ...W, limit: 1, now: T(0) }),
+      await claimPlain(testSchema.db.$queryOn(testSchema.driver), {
+        level: 0,
+        ...W,
+        limit: 1,
+        now: T(0),
+      }),
     )
     await enqueue(testSchema.conn, testSchema.table, { task: "t", payload: "c", now: T(0) })
     let claimed: string[] = []
@@ -880,6 +1001,7 @@ describe("connection loss in fail", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
     return only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "w",
         tasks: ["t"],
         limit: 1,

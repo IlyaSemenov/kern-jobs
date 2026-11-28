@@ -34,7 +34,7 @@ function jobFailureSql(s: FailedJobRows, reason: FailureReason): UntypedExpressi
       'failedAt', to_char(${s.failedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'job', jsonb_build_object(
         'id', ${s.id}::text, 'task', ${s.task}, 'scope', nullif(${s.scope}, ''), 'attempt', ${s.attempts},
-        'maxAttempts', ${s.maxAttempts}, 'key', ${s.key}, 'queue', ${s.queue}))
+        'maxAttempts', ${s.maxAttempts}, 'priority', ${s.priority}, 'key', ${s.key}, 'queue', ${s.queue}))
     || case when ${s.payload} is null then '{}'::jsonb else jsonb_build_object('payload', ${s.payload}) end`
 }
 
@@ -44,18 +44,27 @@ const inserted = aliasOf(job, "f")
 /** Columns of a failure job that `insertFailureJobsSql` inserts, in the order of its select. */
 const insertedColumns = joinSql(
   (
-    ["task", "scope", "payload", "runAt", "windowStartedAt", "createdAt", "maxAttempts"] as const
+    [
+      "task",
+      "scope",
+      "payload",
+      "runAt",
+      "windowStartedAt",
+      "createdAt",
+      "maxAttempts",
+      "priority",
+    ] as const
   ).map(key => columnNameOf(inserted[key])),
 )
 
 /**
  * SQL of the statement, for a data-modifying CTE, that inserts a failure job for each row of `s` that became failed with the stamp of its claim.
- * The failure job is a fresh pending job of the failure task of the task of the failed job, with the stamped attempt budget and the scope of the failed job, due at its failure, without a key or a queue: a null key and queue cannot meet the unique indexes of pending keys and active queues, so the insert never conflicts.
+ * The failure job is a fresh pending job of the failure task of the task of the failed job, with the stamped attempt budget and the scope and the priority of the failed job, due at its failure, without a key or a queue: a null key and queue cannot meet the unique indexes of pending keys and active queues, so the insert never conflicts.
  * The stamp of an inactive row is ignored, so only the stamp that the failed claim wrote counts: the fail reads it from the row that it changes from active.
  */
 export function insertFailureJobsSql(s: FailedJobRows, reason: FailureReason): UntypedExpression {
   return sql`insert into ${inserted} (${insertedColumns})
-     select ${s.task} || ${param(t.text, FAILURE_TASK_SUFFIX)}, ${s.scope}, ${jobFailureSql(s, reason)}, ${s.failedAt}, ${s.failedAt}, ${s.failedAt}, ${s.failureMaxAttempts}
+     select ${s.task} || ${param(t.text, FAILURE_TASK_SUFFIX)}, ${s.scope}, ${jobFailureSql(s, reason)}, ${s.failedAt}, ${s.failedAt}, ${s.failedAt}, ${s.failureMaxAttempts}, ${s.priority}
      from ${s}
      where ${s.state} = 'failed' and ${s.failureMaxAttempts} is not null`
 }

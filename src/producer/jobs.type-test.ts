@@ -110,10 +110,10 @@ describe("enqueueMany", () => {
 })
 
 describe("enqueueItems", () => {
-  test("takes an array of the items of a batch task and a key as its override, and resolves to a result of each job", () => {
+  test("takes an array of the items of a batch task and a key and a priority as its overrides, and resolves to a result of each job", () => {
     expectTypeOf(jobs.enqueueItems(publishPosts, [1])).toEqualTypeOf<Promise<EnqueueResult[]>>()
     const items: readonly number[] = [1, 2]
-    void jobs.enqueueItems(publishPosts, items, { key: "site:1" })
+    void jobs.enqueueItems(publishPosts, items, { key: "site:1", priority: 1 })
     void jobs.enqueueItems(publishPosts, [])
     // @ts-expect-error The items are an array.
     void jobs.enqueueItems(publishPosts, 1)

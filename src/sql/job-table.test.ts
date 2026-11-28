@@ -21,7 +21,12 @@ test("the statements of the core run in a schema whose name needs quoting", asyn
     const db = bindWorkerDb(testSchema.database, table.schemaName)
     const { id } = await enqueue(testSchema.conn, table, { task: "t" })
     const claim = only(
-      await claimPlain(db.$queryOn(testSchema.conn), { worker: "w", tasks: ["t"], limit: 1 }),
+      await claimPlain(db.$queryOn(testSchema.conn), {
+        level: 0,
+        worker: "w",
+        tasks: ["t"],
+        limit: 1,
+      }),
     )
     expect(claim.id).toBe(id)
     expect(await complete(db, claim)).toBe(true)

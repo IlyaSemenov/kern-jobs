@@ -32,6 +32,7 @@ When changing a project's version, recheck all its comparison items against the 
 - [Enqueue](enqueue.md)
 - [Keys](keys.md)
 - [Queues](queues.md)
+- [Priority](priority.md)
 - [Schedules](schedules.md)
 - [Leases](leases.md)
 - [Stopping](stopping.md)

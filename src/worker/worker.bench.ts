@@ -75,6 +75,7 @@ async function heartbeatCost(claimsCount: number) {
   const testSchema = await createTestSchema()
   await fill(testSchema, claimsCount)
   const claims = await claimPlain(testSchema.conn.query, {
+    level: 0,
     worker: "w",
     tasks: ["t"],
     limit: claimsCount,

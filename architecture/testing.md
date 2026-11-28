@@ -10,6 +10,7 @@
   It checks neither the constraints of the table, such as the length of a key or a queue, nor transactions: an enqueue in a transaction that rolls back stays recorded.
 - Each enqueue, and each payload of `enqueueMany` in their order, is recorded as a call of its task, its scope (`null` for the empty scope), its payload as the code passed it, and its options.
   The options come from the parameters of the core: those that a layer gave, with `key: null` and `queue: null`, and without `maxWait` outside `debounce` and `resetAttempts` with `keep`, which `toEnqueueParams` drops; `toEnqueueParams` keeps the key mode absent when no layer gives it, so that the call tells it from an explicit `replace`.
+  The priority is that of the enqueue, not the higher one that a merge gives the pending job of its key, since the store keeps no options of its pending jobs.
 - The store keeps the id, task, scope, and key of each pending job, and no payload or run time.
   An enqueue of the key of a pending job of its task and scope that takes new enqueues resolves to its id and `created: false` in every key mode; other enqueues add a pending job with the next id.
   `enqueueItems` is recorded as one call of its array, also an empty one, and resolves to the jobs that its items fill as a database fills them one enqueue after another, by the counts of the items of its pending jobs: the open batch of its key until it has `maxItems`, then new jobs, and an open batch of another `maxItems` is sealed; the double does not store the items.
@@ -21,7 +22,7 @@
 
 ## Run of a handler
 
-- `runJob` gives the handler the context that the worker would give a job enqueued with the payload and no overrides, which `resolveJobInfo` resolves: the key, the queue, and `maxAttempts` of `getTaskEnqueueParams`, which also checks the options of the task, `DEFAULT_MAX_ATTEMPTS` of `sql/enqueue.ts` when they give none, the first attempt, and the id `"1"`; a field of `job` other than `undefined` replaces its default.
+- `runJob` gives the handler the context that the worker would give a job enqueued with the payload and no overrides, which `resolveJobInfo` resolves: the key, the queue, `maxAttempts`, and the priority of `getTaskEnqueueParams`, which also checks the options of the task, `DEFAULT_MAX_ATTEMPTS` of `sql/enqueue.ts` and the priority `0` when they give none, the first attempt, and the id `"1"`; a field of `job` other than `undefined` replaces its default.
 - The payload goes through `encodePayload` and `decodePayload` of `sql/job.ts`, as an enqueue stores it and the worker reads it, so a payload without JSON text, such as `undefined` or an object whose `toJSON` returns `undefined`, reaches the handler as `undefined`.
 - A scoped task takes a scope, which the types require and `runJob` rejects with `TypeError` without, since the worker does not run such a job; a scope that `job` gives, of any task, passes `checkScope` of `limits.ts`.
 - The arguments of a task that is not scoped are a union whose first member, with a payload, is not conditional on the payload type, so that a wrapper generic over the payload passes a payload and options.
@@ -39,7 +40,7 @@
 
 ## Run of `onFailure`
 
-- `runFailure` runs the failure implementation of an implementation, `implementation.failure`, through `runJobWithScope`, with the `JobFailure` that it builds as its payload, so the failure goes through JSON, and the context is that of a failure job: its own id, the scope of the failed job, the first attempt, the `maxAttempts` of the failure task, and no key or queue.
+- `runFailure` runs the failure implementation of an implementation, `implementation.failure`, through `runJobWithScope`, with the `JobFailure` that it builds as its payload, so the failure goes through JSON, and the context is that of a failure job: its own id, the scope and the priority of the failed job, the first attempt, the `maxAttempts` of the failure task, and no key or queue.
   The id of the failure job is the one after the id of the failed job, since the identity of the table gives the failure job, inserted later, a greater id.
   It passes `options.runHandler` to `runJobWithScope`, so `runHandler` gets the name of the failure task.
 - The payload of the failure goes through `encodePayload` and `decodePayload` as the root of its JSON, as an enqueue stores it, before the failure does, so a `toJSON` gets the key that an enqueue gives it, and a payload without JSON text leaves the failure without `payload`, as SQL NULL does.

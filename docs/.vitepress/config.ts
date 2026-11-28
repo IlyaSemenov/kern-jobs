@@ -44,6 +44,7 @@ export default defineConfig({
           { text: "Scheduling Recurring Jobs", link: "/tasks/schedules" },
           { text: "Deduplication and Debouncing", link: "/tasks/keys" },
           { text: "Sequential Queues", link: "/tasks/queues" },
+          { text: "Priorities", link: "/tasks/priorities" },
           { text: "Scopes", link: "/tasks/scopes" },
         ],
       },

@@ -30,6 +30,7 @@ afterEach(async () => {
 async function expire(n: number) {
   for (let i = 0; i < n; i++) await enqueue(testSchema.conn, testSchema.table, { task: "t" })
   await claimPlain(testSchema.conn.query, {
+    level: 0,
     worker: "dead",
     tasks: ["t"],
     limit: n,
@@ -79,6 +80,7 @@ test("a producer that holds a pending insert of an expired job's key does not st
     key: "independent",
   })
   await claimPlain(testSchema.conn.query, {
+    level: 0,
     worker: "dead",
     tasks: ["t"],
     limit: 2,

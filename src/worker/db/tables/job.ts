@@ -33,4 +33,6 @@ export const job = declareTable("job", {
   maxItems: t.integer.nullable(),
   // Whether a pending batch job takes no more items, which takes it out of the unique index of the open keys.
   sealed: t.boolean,
+  // Priority of a pending job, from -32768 to 32767, of which a worker claims a higher one first.
+  priority: t.smallint,
 })

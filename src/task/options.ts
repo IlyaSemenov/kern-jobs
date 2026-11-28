@@ -1,12 +1,18 @@
 // Options of an enqueue: what a task definition and an enqueue give, their merge, and the parameters of the core.
 
-import { checkCount, checkStorableText, isStorableText, storableTextRule } from "../limits"
+import {
+  checkCount,
+  checkPriority,
+  checkStorableText,
+  isStorableText,
+  storableTextRule,
+} from "../limits"
 import type { EnqueueParams } from "../sql/enqueue"
 
 import { delayRange, isDelay } from "./delay"
 import type { TaskBase } from "./task"
 
-/** Options of the key, the queue, and the attempts of a job, which the options of `defineTask` and the overrides of `jobs.enqueue` take. */
+/** Options of the key, the queue, the attempts, and the priority of a job, which the options of `defineTask` and the overrides of `jobs.enqueue` take. */
 export interface CommonEnqueueOptions {
   /**
    * Key of the pending job within its task, such as `product:42`; `true` is the empty key, `""`, and `null` enqueues the job without a key.
@@ -16,6 +22,12 @@ export interface CommonEnqueueOptions {
   queue?: string | null | undefined
   /** Attempts before the job fails for good. */
   maxAttempts?: number | undefined
+  /**
+   * Priority of the job, an integer from -32768 to 32767, `0` by default: when a worker has a free slot, it starts a ready job of a higher priority before one of a lower priority.
+   * It does not interrupt a running job, and a job in a queue still waits for the jobs ahead of it.
+   * An enqueue with the key of a pending job gives it the higher of the two priorities, so it never lowers it.
+   */
+  priority?: number | undefined
 }
 
 type TimeOptions =
@@ -32,14 +44,14 @@ type TimeOptions =
 
 type KeyModeOptions =
   | {
-      /** A pending job of the key takes the new payload and options, and keeps its attempts. */
+      /** A pending job of the key takes the new payload and options, and keeps its attempts and its priority when that is higher. */
       keyMode?: "replace" | undefined
       /** Resets the attempts of the pending job of the key. */
       resetAttempts?: boolean | undefined
       maxWait?: undefined
     }
   | {
-      /** A pending job of the key stays as it is. */
+      /** A pending job of the key keeps its payload and its options other than the key mode, and takes the priority of the enqueue when that is higher. */
       keyMode: "keep"
       resetAttempts?: undefined
       maxWait?: undefined
@@ -91,15 +103,22 @@ export type EnqueueOptions = StaticEnqueueOptions &
 export type EnqueueOverrides = CommonEnqueueOptions & TimeOptions & KeyModeOverrides & NoSettings
 
 /**
- * Overrides of an enqueue of a batch task, which `jobs.enqueueItems` takes: only its key, since the other options apply to the whole batch, which holds the items of other enqueues too, and come from `defineTask`.
+ * Overrides of an enqueue of a batch task, which `jobs.enqueueItems` takes: its key and its priority, since the other options apply to the whole batch, which holds the items of other enqueues too, and come from `defineTask`.
  */
 export type BatchEnqueueOverrides = {
   /** Key of the pending job that the items append to, within its task, such as `site:42`; `true` is the empty key, `""`. */
   key?: string | true | undefined
+  /** Priority of the jobs that take the items: the open batch that takes them gets the higher of its own and this one, and the new jobs get this one. */
+  priority?: number | undefined
 } & {
   // The other overrides are rejected in an object of any type too, such as one shared with the enqueues of a task that is not a batch task.
-  [Name in Exclude<keyof EnqueueOverrides, "key">]?: undefined
+  [Name in Exclude<keyof EnqueueOverrides, BatchOverrideName>]?: undefined
 }
+
+/** Overrides that an enqueue of a batch task takes: the key, and the priority, which only raises the batch that takes the items. */
+const batchOverrideNames = ["key", "priority"] as const
+
+type BatchOverrideName = (typeof batchOverrideNames)[number]
 
 /**
  * Resolves the enqueue parameters shared by producers and schedules, with overrides applied last; for a batch task, the payload is its array of items.
@@ -134,7 +153,7 @@ interface KeyFunction {
 }
 
 /**
- * Checks the overrides of an enqueue of a batch task: throws `TypeError` for an override other than `key`, since the other options apply to the whole batch.
+ * Checks the overrides of an enqueue of a batch task: throws `TypeError` for an override other than `key` and `priority`, since the other options apply to the whole batch.
  */
 function checkBatchOverrides(
   task: string,
@@ -142,9 +161,9 @@ function checkBatchOverrides(
 ): void {
   if (overrides == null) return
   for (const [name, value] of Object.entries(overrides)) {
-    if (value !== undefined && name !== "key") {
+    if (value !== undefined && !(batchOverrideNames as readonly string[]).includes(name)) {
       throw new TypeError(
-        `An enqueue of batch task ${task} takes only a key, got ${name}; its other options come from defineTask`,
+        `An enqueue of batch task ${task} takes only a key and a priority, got ${name}; its other options come from defineTask`,
       )
     }
   }
@@ -193,6 +212,7 @@ interface MergedOptions {
   key?: string | true | null
   queue?: string | null
   maxAttempts?: number
+  priority?: number
   delay?: number
   runAt?: Date
   keyMode?: "replace" | "keep" | "debounce"
@@ -219,6 +239,7 @@ export function readOptions<O extends object | undefined>(value: O, name: string
     key,
     queue,
     maxAttempts,
+    priority,
     delay,
     runAt,
     keyMode,
@@ -233,6 +254,7 @@ export function readOptions<O extends object | undefined>(value: O, name: string
     key,
     queue,
     maxAttempts,
+    priority,
     delay,
     runAt,
     keyMode,
@@ -247,7 +269,7 @@ export function readOptions<O extends object | undefined>(value: O, name: string
 
 /**
  * Returns a copy of the overrides of an enqueue of a task as `readOptions` does.
- * For a batch task, it also throws `TypeError` for an own enumerable property of the overrides other than `key` whose value is not `undefined`, such as a misspelled `key`, which `readOptions` would drop, so that the items would go to the batch of another key.
+ * For a batch task, it also throws `TypeError` for an own enumerable property of the overrides other than `key` and `priority` whose value is not `undefined`, such as a misspelled `key`, which `readOptions` would drop, so that the items would go to the batch of another key.
  */
 export function readOverrides<O extends object | undefined>(
   task: TaskBase<string, unknown>,
@@ -330,6 +352,7 @@ function checkOptions(o: MergedOptions, partial: boolean): void {
     throw new RangeError(`runAt must be ${runAtRange}, got ${String(o.runAt)}`)
   }
   if (o.maxAttempts != null) checkCount("maxAttempts", o.maxAttempts)
+  if (o.priority != null) checkPriority(o.priority)
   if (o.key != null) checkKey(o.key)
   if (o.queue != null) checkStorableText("queue", o.queue)
 }
@@ -372,6 +395,7 @@ export function toEnqueueParams(
     delay: o.delay,
     maxWait,
     maxAttempts: o.maxAttempts,
+    priority: o.priority,
     resetAttempts: keyMode === "keep" ? undefined : o.resetAttempts,
     maxItems,
   }

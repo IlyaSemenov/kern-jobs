@@ -15,7 +15,7 @@ describe("EnqueueOptions", () => {
 describe("StaticEnqueueOptions", () => {
   test("takes the options of each key mode", () => {
     const options: StaticEnqueueOptions[] = [
-      { key: "k", queue: "q", maxAttempts: 3, delay: 5, resetAttempts: true },
+      { key: "k", queue: "q", maxAttempts: 3, priority: -1, delay: 5, resetAttempts: true },
       { key: "k", keyMode: "replace", runAt: date },
       { key: "k", keyMode: "keep", runAt: date },
       { key: "k", keyMode: "debounce", delay: 2, maxWait: 10, resetAttempts: true },
@@ -76,6 +76,7 @@ describe("EnqueueOverrides", () => {
       key: undefined,
       queue: undefined,
       maxAttempts: undefined,
+      priority: undefined,
       delay: undefined,
       runAt: undefined,
       keyMode: undefined,

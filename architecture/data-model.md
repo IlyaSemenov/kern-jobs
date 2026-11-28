@@ -18,6 +18,7 @@ Every statement names the table and the sequence qualified by their schema, so t
 - `window_started_at`: the start of the current debounce window: the insert, the latest return of the row to pending, or the latest debounce enqueue over a row of another key mode.
 - `attempts`: the number of claims of the row, less the claims that a [requeue](settlement.md#requeue) gave back.
 - `max_attempts`: the attempt budget, set by the enqueue, at least 1.
+- `priority`: the order in which a worker claims ready jobs, a `smallint` from −32768 to 32767, where a higher value is more urgent, `0` by default ([Claiming](claiming.md#priorities)); a column of the row, which an index orders, rather than a setting of the task that the worker reads, which no index could order.
 - `state`: `pending`, `active`, or `failed`.
 - `claim_id`: the claim id, a new value of the sequence `claim_seq` at each claim.
 - `lease_until`: the end of the lease.
@@ -56,8 +57,9 @@ Check constraints enforce these invariants for every write:
 - `job_open_key_idx`, unique on `(scope, task, key)` of pending rows with a key that are not sealed, enforces the uniqueness of pending keys, beside which the sealed batch jobs of a key wait for a worker.
 - `job_sealed_key_idx` on `(scope, task, key)` of pending sealed rows serves, beside it, the deletes of the pending jobs of a key.
 - `job_active_queue_idx`, unique on `(scope, queue)` of active rows with a queue, enforces the queue mutex.
-- `job_plain_ready_idx` on `run_at` of pending rows without a queue serves claiming them.
+- `job_plain_ready_idx` on `(priority desc, run_at)` of pending rows without a queue serves claiming them and the peek of their priorities.
 - `job_queue_ready_idx` on `(scope, queue, run_at, id)` of pending rows with a queue serves the queue scan and the queue head.
+- `job_queue_priority_idx` on `(priority desc, run_at)` of pending rows with a queue serves only the peek of their priorities.
 - `job_active_lease_idx` on `lease_until` of active rows serves the reaper.
 
 The unique indexes, not the statements that check them, enforce the invariants of keys and queues, so a statement that acts on a stale snapshot fails with a unique violation (`23505`) instead of breaking an invariant, and the operation retries it ([decision](../decisions/claiming/queue-mutex-index.md)).
@@ -93,6 +95,7 @@ Keys:
 - No transition of a worker, an enqueue, or a retry drops a job silently: either the surviving row of its key absorbs it by the key mode, or the job loses its key and runs, or a sealed batch job returns with its own items, less those that its handler reported as processed by a partial failure; a delete of the application drops the job that it names.
 - `attempts` of a row never decreases, except by an explicit reset in an enqueue, by a requeue, which gives back the attempt of its own claim, and by a retry, which resets it, and never moves to another row.
 - No recomputation of `run_at` moves it below `not_before`.
+- The priority of a pending row never decreases: a row that takes over the events of another row of its key gets the higher of the two priorities, in an enqueue and in a fail or a requeue alike, and every other transition keeps the priority of the row.
 
 Queues:
 

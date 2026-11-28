@@ -24,6 +24,7 @@ test("checks the overrides of a schedule without calling the withOptions functio
   })
   for (const [enqueue, message] of [
     [{ maxAttempts: 0 }, "maxAttempts must be"],
+    [{ priority: 32768 }, "priority must be"],
     [{ key: "k\ud800" }, "key must be"],
     [{ delay: -1 }, "delay must be"],
     [{ keyMode: "debounce", maxWait: -1 }, "maxWait must be"],
@@ -58,13 +59,16 @@ test("rejects a schedule of a batch task with items of different keys of withKey
   expect(keyFor).toHaveBeenCalled()
 })
 
-test("rejects a misspelled override of a schedule of a batch task", () => {
+test("takes a priority and rejects a misspelled override of a schedule of a batch task", () => {
   const digest = defineTask("digest", { key: true }).withBatchPayload<string>({ maxItems: 10 })
+  expect(() =>
+    defineSchedule(digest, { cron: { minute: 0 }, payload: ["a"], enqueue: { priority: 1 } }),
+  ).not.toThrow()
   expect(() =>
     defineSchedule(digest, { cron: { minute: 0 }, payload: ["a"], enqueue: { kye: "k" } as never }),
   ).toThrow(
     new TypeError(
-      "An enqueue of batch task digest takes only a key, got kye; its other options come from defineTask",
+      "An enqueue of batch task digest takes only a key and a priority, got kye; its other options come from defineTask",
     ),
   )
 })

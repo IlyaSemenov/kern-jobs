@@ -81,13 +81,13 @@ test("catch-up resolves task options at enqueue time and applies schedule overri
     .withPayload<{ region: string }>()
     .withOptions(({ region }) => {
       resolved.push(queue)
-      return { queue: `${region}-${queue}`, maxAttempts: 2 }
+      return { queue: `${region}-${queue}`, maxAttempts: 2, priority: -1 }
     })
   const payload = { region: "eu" }
   const schedule = defineSchedule(task, {
     cron: { minute: 0, hour: 3 },
     payload,
-    enqueue: { key: null, delay: 10, maxAttempts: 1 },
+    enqueue: { key: null, delay: 10, maxAttempts: 1, priority: 2 },
     catchUp: { within: 3600 },
   })
   await run(schedule, instant("02:00:00"))
@@ -100,6 +100,7 @@ test("catch-up resolves task options at enqueue time and applies schedule overri
     key: null,
     queue: "eu-recovery",
     maxAttempts: 1,
+    priority: 2,
     payload: { region: "eu" },
   })
   expect(job.runAt).toBe(instant("03:15:10").getTime())
@@ -213,6 +214,7 @@ test("a scheduled enqueue that keeps a pending job consumes the occurrence", asy
   })
   const claim = only(
     await claimPlain(testSchema.db.$queryOn(testSchema.driver), {
+      level: 0,
       worker: "quick",
       tasks: [keyed.name],
       limit: 1,
@@ -235,6 +237,7 @@ test("three replicas with equivalent calendars enqueue once, including after a f
   expect(await jobs(testSchema.conn.query)).toHaveLength(1)
   const claim = only(
     await claimPlain(testSchema.db.$queryOn(testSchema.driver), {
+      level: 0,
       worker: "quick",
       tasks: [task.name],
       limit: 1,

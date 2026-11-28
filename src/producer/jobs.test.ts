@@ -1147,15 +1147,25 @@ describe("enqueueItems", () => {
     ])
   })
 
-  test("takes the options from the task and the key from the task or the overrides", async () => {
-    const task = defineTask("t", { queue: "q" }).withBatchPayload<number>({ maxItems: 2 })
+  test("takes the options from the task, and the key and the priority from the task or the overrides", async () => {
+    const task = defineTask("t", { queue: "q", priority: -1 }).withBatchPayload<number>({
+      maxItems: 2,
+    })
     const jobs = createJobs(pool, { schemaName: testSchema.name })
     expect(await jobs.enqueueItems(task, [1, 2, 3], { key: "k" })).toHaveLength(2)
+    // An urgent append raises the open batch that takes its items.
+    expect(await jobs.enqueueItems(task, [4, 5], { key: "k", priority: 1 })).toHaveLength(2)
     expect(
-      (await jobRows(testSchema.conn.query)).map(row => [row.key, row.queue, row.payload]),
+      (await jobRows(testSchema.conn.query)).map(row => [
+        row.key,
+        row.queue,
+        row.payload,
+        row.priority,
+      ]),
     ).toEqual([
-      ["k", "q", [1, 2]],
-      ["k", "q", [3]],
+      ["k", "q", [1, 2], -1],
+      ["k", "q", [3, 4], 1],
+      ["k", "q", [5], 1],
     ])
   })
 
@@ -1226,11 +1236,14 @@ describe("enqueueItems", () => {
     ).rejects.toThrow(
       new TypeError("Batch task posts.publish requires a key, such as key: true or withKey"),
     )
+    await expect(jobs.enqueueItems(publishPosts, [1], { priority: 32768 })).rejects.toThrow(
+      new RangeError("priority must be an integer from -32768 to 32767, got 32768"),
+    )
     await expect(
       jobs.enqueueItems(publishPosts, [1], { delay: 5 } as unknown as BatchEnqueueOverrides),
     ).rejects.toThrow(
       new TypeError(
-        "An enqueue of batch task posts.publish takes only a key, got delay; its other options come from defineTask",
+        "An enqueue of batch task posts.publish takes only a key and a priority, got delay; its other options come from defineTask",
       ),
     )
     // A task of the shape of a batch task, which withBatchPayload would reject.

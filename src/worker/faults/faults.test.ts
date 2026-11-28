@@ -202,6 +202,7 @@ describe("SIGKILL inside fail and reap", () => {
       for (let i = 0; i < 20; i++)
         await enqueue(testSchema.conn, testSchema.table, { task: "t", key: `k${i}` })
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "dead",
         tasks: ["t"],
         limit: 20,

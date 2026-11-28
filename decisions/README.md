@@ -22,6 +22,7 @@ Measurements come from one machine without network, so they compare designs rath
 - [`enqueueItems` enqueues the items of a batch task](enqueue/items-method.md), rather than `enqueue` of either kind resolving to an array.
 - [Another `maxItems` seals the open batch](enqueue/resize-seals-open-batch.md), rather than rejecting the enqueue.
 - [A batch job that takes no more items has `sealed` beside its state](enqueue/sealed-column.md), which the unique index of the open keys leaves out, rather than a state of its own.
+- [A merge keeps the higher priority](enqueue/merge-keeps-higher-priority.md), so no enqueue lowers the priority of a pending job, rather than taking it by the key mode as the other options.
 
 ## Schedules
 
@@ -37,6 +38,8 @@ Measurements come from one machine without network, so they compare designs rath
 - [A busy queue head skips the queue](claiming/busy-queue-head.md).
 - [Queue scan by a loose index scan](claiming/queue-scan.md).
 - [Slots split between jobs with and without a queue](claiming/slot-split.md).
+- [Claiming by levels after a peek](claiming/priority-levels.md): a loose index scan finds the top priority of each class, and the cycle fills its slots one priority at a time, rather than claiming each class by priority.
+- [A queue is as urgent as its head](claiming/queue-urgency-of-head.md), rather than as its most urgent ready job.
 
 ## Drivers
 

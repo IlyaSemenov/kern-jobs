@@ -43,6 +43,7 @@ try {
           scope: null,
           attempt: 1,
           maxAttempts: 3,
+          priority: 0,
           key: "product:42",
           queue: null,
         },

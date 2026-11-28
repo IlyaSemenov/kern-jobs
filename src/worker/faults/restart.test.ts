@@ -116,6 +116,7 @@ describe("reaper after a restart", () => {
             select 't', '{}', now(), now(), now(), 25 from generate_series(1, 5)`,
       )
       const claims = await claimPlain(testSchema.db.$queryOn(testSchema.driver), {
+        level: 0,
         worker: "dead",
         tasks: ["t"],
         limit: 5,

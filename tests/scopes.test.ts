@@ -187,6 +187,7 @@ test("onError gets the scope of the job whose handler threw", async () => {
           scope: "b",
           attempt: 1,
           maxAttempts: 25,
+          priority: 0,
           key: "product:42",
           queue: "product:42",
         },

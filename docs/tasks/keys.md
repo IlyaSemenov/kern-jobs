@@ -7,6 +7,8 @@ An enqueue with the key of a pending job of the same task and [scope](./scopes) 
 - `keep`: the pending job takes the key mode but keeps its payload and other options, so the first event wins.
 - `debounce`: the pending job takes the new payload and becomes due `delay` seconds after the latest enqueue, but no later than `maxWait` seconds after the first one.
 
+In every mode, the pending job gets the higher of its own [priority](./priorities) and that of the enqueue, so an enqueue never lowers its priority.
+
 `jobs.enqueue` returns the id of the pending job and whether it was `created` or merged.
 
 Different tasks and different [scopes](./scopes) can use the same keys without affecting each other.
@@ -87,7 +89,8 @@ A key passed to the enqueue, such as ``{ key: `site:${siteId}` }``, takes preced
 - A job takes items until a worker starts it or it has `maxItems`; a full job is due at once, and the items that do not fit go to new jobs.
 - A job keeps the order of its items, and duplicates stay: an enqueue that your code repeats adds its items again.
 - The jobs of a key can run at the same time, unless they share a [queue](./queues).
-- Give the other options, such as `keyMode: "debounce"`, to `defineTask`: an enqueue of items overrides only the key, and a batch task takes the key modes `replace` and `debounce`.
+- Give the other options, such as `keyMode: "debounce"`, to `defineTask`: an enqueue of items overrides only the key and the [priority](./priorities), and a batch task takes the key modes `replace` and `debounce`.
+- The open job that takes the items of an enqueue gets the higher of its own priority and that of the enqueue, and a new job that takes its items gets the priority of the enqueue.
 - Without a key of the enqueue, `withKey` must return one key for all its items.
 - `jobs.enqueueItems` resolves to `{ id, created }` of each job that took items, in the order of the items; an empty array needs no key and changes nothing.
 - A job that runs again, such as after a failure or a stop, keeps its items, or only the [failed ones](../workers/retries#retry-only-the-failed-items-of-a-batch): batches never merge.
@@ -111,6 +114,8 @@ When the running job fails and has attempts left, or its worker [stops](../worke
 
 - `replace` or `debounce`: the running job is deleted, and the pending job runs with the newer payload.
 - `keep`: the pending job is deleted, and the running job runs again with its own payload, after its backoff when it failed, so the first event still wins.
+
+Either way, the job that stays gets the higher [priority](./priorities) of the two.
 
 The pending job stays as it is when the running job completes, fails for good, or its worker dies: the job of a dead worker that has attempts left runs again beside the pending job.
 

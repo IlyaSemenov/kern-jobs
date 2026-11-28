@@ -224,6 +224,7 @@ describe("schema check", () => {
     const hourAgo = new Date(Date.now() - 3600_000)
     const job = await enqueue(testSchema.conn, testSchema.table, { task: "t", now: hourAgo })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "dead",
       tasks: ["t"],
       defaultLease: 10,
@@ -263,6 +264,7 @@ describe("schema check", () => {
     const hourAgo = new Date(Date.now() - 3600_000)
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: hourAgo })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "dead",
       tasks: ["t"],
       defaultLease: 10,
@@ -309,12 +311,12 @@ describe("schema check", () => {
 
 describe("state", () => {
   test("a worker is starting until it has checked its schema and its first successful claim cycle has returned, then ready, stopping, and stopped", async () => {
-    const resume = await pauseAt(testSchema.conn, "claim_plain")
+    const resume = await pauseAt(testSchema.conn, "claim_peek")
     const checked = Promise.withResolvers<void>()
     openAll.push(() => checked.resolve())
     let resolved = false
     const worker = startTestWorker(testSchema, {
-      driver: testSchema.createDriver({ pauses: ["claim_plain"] }),
+      driver: testSchema.createDriver({ pauses: ["claim_peek"] }),
       heartbeatSource: testSchema.createDriver({ max: 1 }),
       tasks: { t: { handler: () => {} } },
       checkSchema: () => checked.promise,
@@ -323,7 +325,8 @@ describe("state", () => {
     await sleep(50)
     const whileChecking = worker.state
     checked.resolve()
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    // The activity of a backend shows the start of the text of its statement, where the pause point of the peek is not.
+    await waitForLockedStatement(testSchema.conn, `/* ${toStatementLabel("claim:peek")} */`)
     const whileClaiming = [worker.state, resolved]
     await resume()
     await worker.ready
@@ -758,6 +761,7 @@ describe("worker id", () => {
   test("a worker returns the jobs that an ended worker of its id claimed without waiting for their leases, and runs them with the attempt spent", async () => {
     const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "same",
       tasks: ["t"],
       limit: 1,
@@ -823,6 +827,7 @@ describe("worker id", () => {
   test("a worker stopped while it returns the jobs of its id holds the lock until its statement ends, claims no jobs, and reports no claim error", async () => {
     const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "same",
       tasks: ["t"],
       limit: 1,
@@ -868,6 +873,7 @@ describe("worker id", () => {
     async force => {
       await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k" })
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "same",
         tasks: ["t"],
         limit: 1,
@@ -899,6 +905,7 @@ describe("worker id", () => {
   test("a worker whose heartbeat fails during the return claims nothing until a heartbeat succeeds", async () => {
     const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "same",
       tasks: ["t"],
       limit: 1,
@@ -944,6 +951,7 @@ describe("worker id", () => {
       for (let i = 0; i <= 100; i++)
         ids.push((await enqueue(testSchema.conn, testSchema.table, { task: "t", key: `k${i}` })).id)
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "same",
         tasks: ["t"],
         limit: ids.length,

@@ -10,9 +10,9 @@ import { defineTask, type HandlerContext } from "../task/task"
 import { runJob } from "./run-job"
 
 describe("job", () => {
-  test("gives the key, the queue, and maxAttempts of the options of the task for the payload, the first attempt, and the id 1", async () => {
+  test("gives the key, the queue, maxAttempts, and the priority of the options of the task for the payload, the first attempt, and the id 1", async () => {
     const handler = mock((_payload: { id: number }, _context: HandlerContext) => {})
-    const task = defineTask("t", { queue: "q", maxAttempts: 3 })
+    const task = defineTask("t", { queue: "q", maxAttempts: 3, priority: 2 })
       .withPayload<{ id: number }>()
       .withKey(payload => `k:${payload.id}`)
     await runJob(task.implement(handler), { id: 7 })
@@ -21,6 +21,7 @@ describe("job", () => {
       scope: null,
       attempt: 1,
       maxAttempts: 3,
+      priority: 2,
       key: "k:7",
       queue: "q",
     })
@@ -42,6 +43,7 @@ describe("job", () => {
         scope: "acme",
         attempt: 3,
         maxAttempts: 3,
+        priority: 0,
         key: "k:7",
         queue: "q",
       },
@@ -57,27 +59,34 @@ describe("job", () => {
       scope: "acme",
       attempt: 1,
       maxAttempts: 25,
+      priority: 0,
       key: null,
       queue: null,
     })
   })
 
-  test("gives 25 attempts, no key, and no queue for a task without options", async () => {
+  test("gives 25 attempts, priority 0, no key, and no queue for a task without options", async () => {
     const handler = mock((_payload: void, _context: HandlerContext) => {})
     await runJob(defineTask("t").implement(handler))
-    expect(handler.mock.calls[0]![1].job).toMatchObject({ maxAttempts: 25, key: null, queue: null })
+    expect(handler.mock.calls[0]![1].job).toMatchObject({
+      maxAttempts: 25,
+      priority: 0,
+      key: null,
+      queue: null,
+    })
   })
 
   test("replaces the metadata by options.job, and keeps a default for a field given as undefined", async () => {
     const handler = mock((_payload: void, _context: HandlerContext) => {})
     await runJob(defineTask("t", { key: "k", queue: "q" }).implement(handler), undefined, {
-      job: { id: "9", attempt: 3, maxAttempts: 3, key: null, queue: undefined },
+      job: { id: "9", attempt: 3, maxAttempts: 3, priority: -1, key: null, queue: undefined },
     })
     expect(handler.mock.calls[0]![1].job).toEqual({
       id: "9",
       scope: null,
       attempt: 3,
       maxAttempts: 3,
+      priority: -1,
       key: null,
       queue: "q",
     })
@@ -337,7 +346,15 @@ describe("runHandler", () => {
       {
         task: "t",
         payload: { at: "2030-01-01T00:00:00.000Z" },
-        job: { id: "1", scope: "a", attempt: 1, maxAttempts: 25, key: null, queue: "q" },
+        job: {
+          id: "1",
+          scope: "a",
+          attempt: 1,
+          maxAttempts: 25,
+          priority: 0,
+          key: null,
+          queue: "q",
+        },
         signal: controller.signal,
       },
     ])
@@ -380,7 +397,16 @@ describe("runHandler", () => {
       reason: "handler-error",
       error: { message: "boom" },
       failedAt: "2030-01-01T00:00:00.000Z",
-      job: { id: "1", task: "t", scope: null, attempt: 3, maxAttempts: 3, key: null, queue: null },
+      job: {
+        id: "1",
+        task: "t",
+        scope: null,
+        attempt: 3,
+        maxAttempts: 3,
+        priority: 0,
+        key: null,
+        queue: null,
+      },
       payload: undefined,
     }
     await runJob(implementation.failure, failure, { runHandler })

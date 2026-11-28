@@ -66,6 +66,11 @@ async function insertRow(fields: RowFields): Promise<string | null> {
   )
 }
 
+test("a row inserted without a priority has priority 0, as the rows before the column", async () => {
+  expect(await insertRow({})).toBeNull()
+  expect(only(await jobs(testSchema.conn.query)).priority).toBe(0)
+})
+
 test("a row has claim_id and lease_until exactly while it is active", async () => {
   const claim = "1"
   const lease = "2030-01-01T00:00:00Z"
@@ -171,6 +176,7 @@ describe("names", () => {
     expect(compression).toEqual({ queue: null, key: null })
     // The claim writes the entry of the active queue, and the retry the entries of a pending row again.
     const claimed = await claimQueued(testSchema.conn.query, {
+      level: 0,
       worker: "w",
       tasks: [names.task],
       now: T(1),

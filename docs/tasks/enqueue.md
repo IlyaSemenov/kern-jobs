@@ -81,7 +81,7 @@ where p.active;
 
 [`migrateJobs`](../getting-started#create-the-schema) creates the function, so run it before the migrations of your application that call it.
 
-It enqueues a job as `jobs.enqueue` does, in the transaction of the statement, and takes the options under these names: `payload`, `scope`, `key`, `queue`, `key_mode`, `run_at`, `delay` and `max_wait` in seconds, `max_attempts`, and `reset_attempts`.
+It enqueues a job as `jobs.enqueue` does, in the transaction of the statement, and takes the options under these names: `payload`, `scope`, `key`, `queue`, `key_mode`, `run_at`, `delay` and `max_wait` in seconds, `max_attempts`, `reset_attempts`, and `priority`.
 
 - It does not know your task definitions: pass the name of the task and every option that the task would give, such as the key of its `withKey`, and a payload of the type of the task, which nothing checks.
   For a task with `key: true`, pass `key => ''`.

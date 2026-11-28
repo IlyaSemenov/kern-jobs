@@ -93,7 +93,9 @@ async function deleteDuringFail<R>(
   remove: (operator: Conn, pendingId: string) => Promise<R>,
 ) {
   await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", mode, now: T(0) })
-  const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) }))
+  const claim = only(
+    await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) }),
+  )
   const { id: pending } = await enqueue(testSchema.conn, testSchema.table, {
     task: "t",
     key: "k",
@@ -309,7 +311,7 @@ describe("retry", () => {
       task: "t",
       now: T(0),
     })
-    await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) })
     const { id: pending } = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       now: T(2),
@@ -378,7 +380,7 @@ describe("retry", () => {
     const worker = await testSchema.connect()
     const operator = await testSchema.connect()
     await worker.query`begin`
-    only(await claimPlain(worker.query, { ...W, limit: 1, now: T(13) }))
+    only(await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(13) }))
     const retried = retryFailedJob(operator, testSchema.table, { id: failed, now: T(20) })
     await waitForLock(testSchema.conn, operator.pid)
     await worker.query`commit`
@@ -409,7 +411,9 @@ describe("retry", () => {
   test("a retry during the fail transaction of an active job of the key, after its competitor check: fail retries after a unique violation and yields to the retried job", async () => {
     const failed = await createFailedJob({ key: "k" })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(12) })
-    const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(13) }))
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(13) }),
+    )
     const stats = { uniqueViolations: 0 }
     let once = false
     const outcome = await fail(
@@ -439,7 +443,13 @@ describe("retry", () => {
     const failed = await createFailedJob({ key: "k" })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(12) })
     const expired = only(
-      await claimPlain(testSchema.conn.query, { ...W, defaultLease: 1, limit: 1, now: T(13) }),
+      await claimPlain(testSchema.conn.query, {
+        level: 0,
+        ...W,
+        defaultLease: 1,
+        limit: 1,
+        now: T(13),
+      }),
     )
     const reaper = await testSchema.connect({ pauses: ["reap"] })
     const resume = await pauseAt(testSchema.conn, "reap")
@@ -467,7 +477,7 @@ describe("delete", () => {
       task: "t",
       now: T(12),
     })
-    await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(13) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(13) })
     const { id: pending } = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       now: T(14),
@@ -493,7 +503,7 @@ describe("delete", () => {
     const worker = await testSchema.connect()
     const operator = await testSchema.connect()
     await worker.query`begin`
-    only(await claimPlain(worker.query, { ...W, limit: 1, now: T(1) }))
+    only(await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(1) }))
     const deleted = deleteJob(operator, testSchema.table, { id })
     await waitForLock(testSchema.conn, operator.pid)
     await worker.query`commit`
@@ -543,7 +553,7 @@ describe("delete pending", () => {
       scope: "a",
       now: T(12),
     })
-    only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(13) }))
+    only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(13) }))
     const { id: pending } = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
@@ -583,7 +593,7 @@ describe("delete pending", () => {
   test("deletes the pending jobs of a scope, of a task, or of every scope, with and without a key, and leaves active and failed jobs", async () => {
     await createFailedJob({ scope: "a" })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", scope: "a", now: T(12) })
-    only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(13) }))
+    only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(13) }))
     const enqueueIn = (scope: string, task: string, key?: string) =>
       enqueue(testSchema.conn, testSchema.table, { task, scope, key, now: T(14) })
     await enqueueIn("a", "t", "k")
@@ -616,7 +626,7 @@ describe("delete pending", () => {
     const worker = await testSchema.connect()
     const operator = await testSchema.connect()
     await worker.query`begin`
-    only(await claimPlain(worker.query, { ...W, limit: 1, now: T(1) }))
+    only(await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(1) }))
     const deleted = deletePendingJobs(operator, testSchema.table, {
       scope: "a",
       task: "t",
@@ -650,7 +660,7 @@ describe("delete failed", () => {
     await createFailedJob({ scope: "b" })
     await createFailedJob({ scope: "" })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", scope: "a", now: T(101) })
-    only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(102) }))
+    only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(102) }))
     await enqueue(testSchema.conn, testSchema.table, { task: "t", scope: "a", now: T(103) })
     const failedIds = async () =>
       (await jobs(testSchema.conn.query, sql`state = 'failed'`)).map(r => r.id)

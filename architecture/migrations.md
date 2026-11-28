@@ -21,11 +21,11 @@ The column names, types, and nullability declared in `worker/db/tables/` must ma
 
 ### From 1.0
 
-These rules apply from kern-jobs 1.0; a migration of a 0.x release may break them, and its changeset then tells users to stop the previous version before `migrateJobs`.
+These rules apply from kern-jobs 1.0; a migration of a 0.x release may break them.
 
 - A migration must keep the producers and the workers of the previous version of kern-jobs working, their enqueues, claims, heartbeats, settlements, and reaper, since they run on the migrated schema during a rolling deploy.
 - A migration that builds or drops an index of a table that an earlier migration created must do it with `concurrently` of `createIndex` and `dropIndex` of kern-migrations, since a plain `CREATE INDEX` blocks the writes of every enqueue, claim, and settlement while it builds; a migration creates the indexes of its own new table with the table.
-- A migration changes a function by `replaceFunction` of kern-migrations, which keeps its grants and the objects that depend on it, and restores the previous body on rollback, rather than drop and create it.
+- A migration changes a function by `replaceFunction` of kern-migrations, which keeps its grants and the objects that depend on it, and restores the previous body on rollback, rather than drop and create it; a change that `replaceFunction` cannot make, such as of the parameters, recreates the function by `recreateFunction`, which keeps its owner and the privileges on it.
 
 ## migrateJobs
 

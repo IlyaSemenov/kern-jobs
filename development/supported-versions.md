@@ -6,6 +6,7 @@ How to change the supported versions of PostgreSQL, Node.js, Bun, and TypeScript
 
 - Support only PostgreSQL versions maintained by the PostgreSQL project, and state the minimum in [architecture/postgresql.md](../architecture/postgresql.md).
 - Test the minimum and the newest supported major versions in the matrix of `.github/workflows/test.yml`.
+- When the minimum becomes PostgreSQL 18, run the priority benchmarks of `src/worker/db/operations.bench.ts` on it, and if the plain peek still reads fewer buffers there, replace the recursive peek of `src/worker/db/claim.ts` by the plain form, as [the decision of claiming by levels](../decisions/claiming/priority-levels.md) describes.
 
 ## Runtimes
 

@@ -1,4 +1,4 @@
-// Limits of the values that the API takes and PostgreSQL stores: storable text, the length of text in the bytes that PostgreSQL limits, scopes, and counts that statements take as `int`.
+// Limits of the values that the API takes and PostgreSQL stores: storable text, the length of text in the bytes that PostgreSQL limits, scopes, counts that statements take as `int`, and priorities that the table stores as `smallint`.
 
 /** Returns the length of a string in bytes of UTF-8, the unit of the limits of names and columns of PostgreSQL. */
 export function utf8Length(text: string): number {
@@ -46,5 +46,22 @@ const maxInt = 2 ** 31 - 1
 export function checkCount(name: string, value: unknown): asserts value is number {
   if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > maxInt) {
     throw new RangeError(`${name} must be an integer from 1 to ${maxInt}, got ${String(value)}`)
+  }
+}
+
+/** Smallest and largest priority, the range of the PostgreSQL `smallint` that the table stores. */
+export const minPriority = -(2 ** 15)
+export const maxPriority = 2 ** 15 - 1
+
+/** Throws `RangeError` for a priority that is not an integer from -32768 to 32767. */
+export function checkPriority(value: unknown): asserts value is number {
+  if (
+    !Number.isInteger(value) ||
+    (value as number) < minPriority ||
+    (value as number) > maxPriority
+  ) {
+    throw new RangeError(
+      `priority must be an integer from ${minPriority} to ${maxPriority}, got ${String(value)}`,
+    )
   }
 }

@@ -97,7 +97,7 @@ async function rowsOf(scope: string) {
     select task, queue, key, key_mode, payload::text as payload, run_at::text as run_at, not_before::text as not_before,
            window_started_at::text as window_started_at, created_at::text as created_at, attempts, max_attempts, state,
            claim_id is not null as claimed, lease_until::text as lease_until, locked_by, locked_at::text as locked_at,
-           last_error, failed_at::text as failed_at, failure_max_attempts, max_items, sealed
+           last_error, failed_at::text as failed_at, failure_max_attempts, max_items, sealed, priority
     from ${schema.job} where scope = ${scope} order by id`.select({
     task: t.text,
     queue: t.text.nullable(),
@@ -120,6 +120,7 @@ async function rowsOf(scope: string) {
     failure_max_attempts: t.integer.nullable(),
     max_items: t.integer.nullable(),
     sealed: t.boolean,
+    priority: t.smallint,
   })
 }
 
@@ -153,10 +154,18 @@ describe("the same jobs and results as the retry of the core", () => {
     return called
   }
 
-  test("returns a failed job to pending in place, with a full budget of attempts and no backoff, and keeps its other columns", async () => {
+  test("returns a failed job to pending in place, with a full budget of attempts and no backoff, and keeps its other columns, also its priority", async () => {
     // The job fails with a backoff before it fails for good, so that it has a backoff to reset.
     await setupBoth(async scope => {
-      const o = { task: "t", scope, key: "k", queue: "q", mode: "keep", maxAttempts: 2 } as const
+      const o = {
+        task: "t",
+        scope,
+        key: "k",
+        queue: "q",
+        mode: "keep",
+        maxAttempts: 2,
+        priority: 2,
+      } as const
       await enqueue(testSchema.conn, testSchema.table, { ...o, payload: 1, now: T(0) })
       await fail(testSchema.db, await claimAt(1), { error: "first", backoff: 3, now: T(2) })
       await fail(testSchema.db, await claimAt(5), { error: "boom", backoff: 3, now: T(6) })
@@ -166,7 +175,14 @@ describe("the same jobs and results as the retry of the core", () => {
     ])
     expect(await compareRetry(0)).toMatchObject({ retried: true, pendingId: null })
     expect(await rowsOf("sql")).toMatchObject([
-      { state: "pending", attempts: 0, not_before: null, failed_at: null, last_error: "boom" },
+      {
+        state: "pending",
+        attempts: 0,
+        not_before: null,
+        failed_at: null,
+        last_error: "boom",
+        priority: 2,
+      },
     ])
   })
 
@@ -265,7 +281,15 @@ describe("concurrent transactions", () => {
     const worker = await testSchema.connect()
     const operator = await testSchema.connect()
     await worker.query`begin`
-    only(await claimPlain(worker.query, { worker: "w1", tasks: ["t"], limit: 1, now: T(13) }))
+    only(
+      await claimPlain(worker.query, {
+        level: 0,
+        worker: "w1",
+        tasks: ["t"],
+        limit: 1,
+        now: T(13),
+      }),
+    )
     const retried = callRetry(operator, failed)
     await waitForLock(testSchema.conn, operator.pid)
     await worker.query`commit`

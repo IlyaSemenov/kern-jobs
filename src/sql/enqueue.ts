@@ -30,6 +30,8 @@ export interface EnqueueParams {
    */
   maxWait?: number | null
   maxAttempts?: number
+  /** Priority, from -32768 to 32767, a higher one more urgent; `0` when omitted. A merge into the pending job of the key keeps the higher of the two. */
+  priority?: number
   /** Resets the attempts of an existing pending job; ignored in `keep` mode. */
   resetAttempts?: boolean
   /** Time of the statement; `statement_timestamp()` when omitted. */
@@ -176,6 +178,7 @@ interface EnqueueRow {
   delay: number
   max_wait: number | null
   max_attempts: number
+  priority: number
   reset_attempts: boolean
 }
 
@@ -193,6 +196,7 @@ function toEnqueueRow(o: EnqueueJob): EnqueueRow {
     delay: o.delay ?? 0,
     max_wait: o.maxWait ?? null,
     max_attempts: o.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    priority: o.priority ?? 0,
     reset_attempts: o.resetAttempts ?? false,
   }
 }
@@ -224,12 +228,14 @@ function mergeIntoPendingJob(
   // DO NOTHING would neither lock the row nor wait for the event.
   // A debounce event demands `least(now + delay, window_started_at + maxWait)` by its own settings, and `run_at` is the greatest demand of the window and `not_before`, so it never moves backwards within the window, whatever the settings and the commit order of its events.
   // A debounce event over a row of another key mode opens a new window, as the insert does, rather than reading the window and the run time of an enqueue in another mode.
+  // Every mode, also `keep`, keeps the higher priority, so no enqueue lowers the priority of a pending job, whatever the order of its events.
   return `on conflict (scope, task, key) where state = 'pending' and key is not null and not sealed
      do update set
        key_mode     = excluded.key_mode,
        payload      = case when excluded.key_mode = 'keep' then j.payload else excluded.payload end,
        queue        = case when excluded.key_mode = 'keep' then j.queue else excluded.queue end,
        max_attempts = case when excluded.key_mode = 'keep' then j.max_attempts else excluded.max_attempts end,
+       priority     = greatest(j.priority, excluded.priority),
        attempts     = case when excluded.key_mode <> 'keep' and ${job.resetAttempts} then 0 else j.attempts end,
        window_started_at = case when excluded.key_mode = 'debounce' and j.key_mode <> 'debounce' then excluded.window_started_at
                                 else j.window_started_at end,
@@ -257,8 +263,8 @@ const jobParams: JobSql = {
  * The statement runs on connections of the application too, whose client may serialize a parameter by its type, so every parameter is cast from text.
  */
 function insertJobSql(table: JobTable, scope: string, scopes = ""): string {
-  return `insert into ${table.name} as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts)
-     select $2::text, ${scope}, $4::text, $5::text, $7::text, $6::text::jsonb, ${insertedRunAt(jobParams, "n.t")}, n.t, n.t, $11::text::int
+  return `insert into ${table.name} as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts, priority)
+     select $2::text, ${scope}, $4::text, $5::text, $7::text, $6::text::jsonb, ${insertedRunAt(jobParams, "n.t")}, n.t, n.t, $11::text::int, $13::text::smallint
      from (select ${NOW} as t) n${scopes}
      ${mergeIntoPendingJob(table, jobParams)}`
 }
@@ -283,6 +289,7 @@ function toJobParams(
     row.max_wait,
     row.max_attempts,
     row.reset_attempts,
+    row.priority,
   ]
 }
 
@@ -365,13 +372,14 @@ async function insertMany(
     labelSql(
       "enqueue:many",
       `with conflict as (select $5::text::jsonb as params)
-     insert into ${table.name} as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts)
-     select $2::text, $3::text, i.queue, i.key, i.mode, i.payload::jsonb, ${insertedRunAt(job, "n.t")}, n.t, n.t, i.max_attempts
+     insert into ${table.name} as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts, priority)
+     select $2::text, $3::text, i.queue, i.key, i.mode, i.payload::jsonb, ${insertedRunAt(job, "n.t")}, n.t, n.t, i.max_attempts, i.priority
      from (select ${NOW} as t) n,
           (
             select e.item->>'queue' as queue, e.item->>'key' as key, e.item->>'mode' as mode, e.item->>'payload' as payload,
                    (e.item->>'run_at')::timestamptz as run_at, (e.item->>'delay')::float8 as delay,
-                   (e.item->>'max_wait')::float8 as max_wait, (e.item->>'max_attempts')::int as max_attempts, e.ord
+                   (e.item->>'max_wait')::float8 as max_wait, (e.item->>'max_attempts')::int as max_attempts,
+                   (e.item->>'priority')::smallint as priority, e.ord
             from jsonb_array_elements($4::text::jsonb) with ordinality e(item, ord)
           ) i
      order by i.ord
@@ -433,6 +441,7 @@ interface ItemsRow {
   max_wait: number | null
   max_attempts: number | null
   reset_attempts: boolean | null
+  priority: number | null
 }
 
 /**
@@ -457,6 +466,7 @@ function toItemsRow(o: EnqueueItemsParams): ItemsRow {
     max_wait: o.maxWait ?? null,
     max_attempts: o.maxAttempts ?? null,
     reset_attempts: o.resetAttempts ?? null,
+    priority: o.priority ?? null,
   }
 }
 
@@ -480,7 +490,7 @@ async function appendItems(
       `select json_build_array(e.id::text, e.created)::text
      from ${table.schema}.enqueue_items(
        $2::text, $5::text::jsonb, $6::text::int, $3::text, $4::text, $7::text, $8::text, $9::text::timestamptz,
-       $10::text::float8, $11::text::float8, $12::text::int, $13::text::boolean, $1::text::timestamptz
+       $10::text::float8, $11::text::float8, $12::text::int, $13::text::boolean, $1::text::timestamptz, $14::text::int
      ) with ordinality e(id, created, ord)
      order by e.ord`,
     ),
@@ -498,6 +508,7 @@ async function appendItems(
       row.max_wait,
       row.max_attempts,
       row.reset_attempts,
+      row.priority,
     ],
   )
   return values.map(([text]) => {

@@ -46,6 +46,7 @@ type SqlArgName =
   | "max_wait"
   | "max_attempts"
   | "reset_attempts"
+  | "priority"
   | "items"
   | "max_items"
 
@@ -100,7 +101,7 @@ async function rowsOf(scope: string) {
   return testSchema.conn.query`
     select task, queue, key, key_mode, payload::text as payload, run_at::text as run_at, not_before::text as not_before,
            window_started_at::text as window_started_at, created_at::text as created_at, attempts, max_attempts, state,
-           max_items, sealed
+           max_items, sealed, priority
     from ${schema.job} where scope = ${scope} order by id`.select({
     task: t.text,
     queue: t.text.nullable(),
@@ -116,6 +117,7 @@ async function rowsOf(scope: string) {
     state: t.text,
     max_items: t.integer.nullable(),
     sealed: t.boolean,
+    priority: t.smallint,
   })
 }
 
@@ -151,6 +153,7 @@ describe("the same jobs as the enqueue of the core", () => {
       max_wait: o.maxWait ?? null,
       max_attempts: o.maxAttempts ?? null,
       reset_attempts: o.resetAttempts ?? null,
+      priority: o.priority ?? null,
     }
   }
 
@@ -288,6 +291,20 @@ describe("the same jobs as the enqueue of the core", () => {
     ])
   })
 
+  test("a merge keeps the higher priority in every key mode, also after a failure", async () => {
+    await runSteps([
+      { enqueue: { key: "k", priority: 1 } },
+      { enqueue: { key: "k", priority: -1 } },
+      { enqueue: { key: "k", mode: "keep", priority: 3 } },
+      { enqueue: { key: "k", ...debounce, priority: 2 } },
+      { enqueue: { key: "k", ...debounce, priority: 5 } },
+      { claim: "k" },
+      { fail: "k", seconds: 30 },
+      { enqueue: { key: "k", priority: -32768 } },
+      { enqueue: { key: "k", priority: 32767 } },
+    ])
+  })
+
   test("an enqueue while the job of the key is active inserts the next pending job", async () => {
     await runSteps([
       { enqueue: { key: "k", payload: 1 } },
@@ -325,6 +342,7 @@ describe("the same jobs as the enqueue of the core", () => {
               queue: pick([undefined, null, "q1", "q2"]),
               maxAttempts: pick([undefined, 1, 4]),
               resetAttempts: pick([undefined, false, true]),
+              priority: pick([undefined, -1, 0, 2]),
             },
           })
         }
@@ -347,6 +365,16 @@ describe("the same jobs as the enqueue of the core", () => {
       { enqueue: { ...batch, payload: [8, 9], resetAttempts: true } },
       { enqueue: { ...batch, maxItems: 2, payload: [10, 11, 12] } },
       { complete: "p" },
+    ])
+  })
+
+  test("enqueue_items raises the open batch that takes items to the higher priority, gives its priority to the new jobs, and leaves a batch that it seals without items", async () => {
+    const batch = { key: "p", maxItems: 3 }
+    await runSteps([
+      { enqueue: { ...batch, payload: [1], priority: 1 } },
+      { enqueue: { ...batch, payload: [2], priority: -1 } },
+      { enqueue: { ...batch, payload: [3, 4, 5, 6], priority: 2 } },
+      { enqueue: { ...batch, maxItems: 2, payload: [7], priority: 4 } },
     ])
   })
 
@@ -378,6 +406,7 @@ describe("the same jobs as the enqueue of the core", () => {
               queue: pick([undefined, null]),
               maxAttempts: pick([undefined, 1, 4]),
               resetAttempts: pick([undefined, false, true]),
+              priority: pick([undefined, -1, 0, 2]),
             },
           })
         }
@@ -387,7 +416,7 @@ describe("the same jobs as the enqueue of the core", () => {
 })
 
 describe("arguments", () => {
-  test("an argument that is NULL takes its default, as an omitted one: no payload, key, or queue, replace, the time of the statement, and 25 attempts", async () => {
+  test("an argument that is NULL takes its default, as an omitted one: no payload, key, or queue, replace, the time of the statement, 25 attempts, and priority 0", async () => {
     const omitted = await callEnqueue(testSchema.conn, { task: "t" })
     const nulls = await callEnqueue(testSchema.conn, {
       task: "t",
@@ -400,10 +429,11 @@ describe("arguments", () => {
       max_wait: null,
       max_attempts: null,
       reset_attempts: null,
+      priority: null,
     })
     expect([omitted.created, nulls.created]).toEqual([true, true])
     const rows = await testSchema.conn.query`
-      select j.id, scope, payload is null as no_payload, key, queue, key_mode, max_attempts,
+      select j.id, scope, payload is null as no_payload, key, queue, key_mode, max_attempts, priority,
              (run_at = window_started_at and run_at = created_at) as at_now
       from ${schema.job} j order by j.id`.select({
       id: t.bigintText,
@@ -413,6 +443,7 @@ describe("arguments", () => {
       queue: t.text.nullable(),
       key_mode: t.text,
       max_attempts: t.integer,
+      priority: t.smallint,
       at_now: t.boolean,
     })
     const defaults = {
@@ -422,6 +453,7 @@ describe("arguments", () => {
       queue: null,
       key_mode: "replace",
       max_attempts: 25,
+      priority: 0,
       at_now: true,
     }
     expect(rows).toEqual([
@@ -430,14 +462,19 @@ describe("arguments", () => {
     ])
   })
 
-  test("takes the bounds of the options of the jobs API: delay and max_wait of 1e12 seconds, run_at in the years 1 and 9999, and max_attempts of 2^31 − 1", async () => {
+  test("takes the bounds of the options of the jobs API: delay and max_wait of 1e12 seconds, run_at in the years 1 and 9999, max_attempts of 2^31 − 1, and priorities of -32768 and 32767", async () => {
     const base = { task: "t" }
     await callEnqueue(testSchema.conn, {
       ...base,
       run_at: "0001-01-01T00:00:00Z",
       max_attempts: 2 ** 31 - 1,
+      priority: -32768,
     })
-    await callEnqueue(testSchema.conn, { ...base, run_at: "9999-12-31T23:59:59.999999Z" })
+    await callEnqueue(testSchema.conn, {
+      ...base,
+      run_at: "9999-12-31T23:59:59.999999Z",
+      priority: 32767,
+    })
     await callEnqueue(testSchema.conn, { ...base, delay: 1e12 })
     await callEnqueue(testSchema.conn, {
       ...base,
@@ -450,6 +487,30 @@ describe("arguments", () => {
     expect(
       await testSchema.conn.query`select count(*)::int from ${schema.job}`.get(t.integer),
     ).toBe(5)
+  })
+
+  test("priority is the last input argument, so that a positional call of every earlier argument keeps its meaning", async () => {
+    const fn = (name: string) => identifier(testSchema.table.schemaName, name)
+    await testSchema.conn.query`
+      select ${fn("enqueue")}('t', '1', 's', 'k', 'q', 'keep', null, 5, null, 3, true, 2)`
+    await testSchema.conn.query`
+      select ${fn("enqueue_items")}('t', '[1]', 4, 's', 'b', null, 'replace', null, null, null, 6, null, null, -1)`
+    expect(
+      await testSchema.conn.query`
+        select key, queue, key_mode, max_attempts, max_items, priority from ${schema.job} order by id`.select(
+        {
+          key: t.text,
+          queue: t.text.nullable(),
+          key_mode: t.text,
+          max_attempts: t.integer,
+          max_items: t.integer.nullable(),
+          priority: t.smallint,
+        },
+      ),
+    ).toEqual([
+      { key: "k", queue: "q", key_mode: "keep", max_attempts: 3, max_items: null, priority: 2 },
+      { key: "b", queue: null, key_mode: "replace", max_attempts: 6, max_items: 4, priority: -1 },
+    ])
   })
 
   test("enqueue_items of an empty array needs no key and returns no row", async () => {
@@ -523,6 +584,16 @@ describe("arguments", () => {
         "22023",
         "max_attempts must be an integer from 1 to 2147483647, got 0",
       ],
+      [
+        { ...base, priority: 32768 },
+        "22023",
+        "priority must be an integer from -32768 to 32767, got 32768",
+      ],
+      [
+        { ...base, priority: -32769 },
+        "22023",
+        "priority must be an integer from -32768 to 32767, got -32769",
+      ],
       [{ task: "t".repeat(129) }, "23514", 'violates check constraint "job_task_check"'],
       [{ ...base, scope: "s".repeat(129) }, "23514", 'violates check constraint "job_scope_check"'],
       [{ ...base, key: "k".repeat(1025) }, "23514", 'violates check constraint "job_key_check"'],
@@ -547,6 +618,11 @@ describe("arguments", () => {
     const cases: [SqlArgs, string, string][] = [
       [{ ...base, task: null }, "22004", "task must not be null"],
       [{ ...base, delay: -1 }, "22023", "delay must be a number of seconds from 0 to 1e12, got -1"],
+      [
+        { ...base, priority: 32768 },
+        "22023",
+        "priority must be an integer from -32768 to 32767, got 32768",
+      ],
       [
         { ...base, max_items: 0 },
         "22023",
@@ -655,7 +731,7 @@ describe("many rows of one statement", () => {
 })
 
 describe("transactions", () => {
-  const W = { worker: "w1", tasks: ["t"], limit: 10, now: null }
+  const W = { worker: "w1", tasks: ["t"], limit: 10, level: 0, now: null }
 
   test("the job is invisible to workers until the transaction of the caller commits, and a rollback removes it", async () => {
     const producer = await testSchema.connect()

@@ -12,8 +12,11 @@ const date = new Date(Date.UTC(2030, 0, 1))
 describe("mergeOptions", () => {
   test("replaces the fields that the overrides give", () => {
     expect(
-      mergeOptions({ key: "k", queue: "q", maxAttempts: 3 }, { queue: "other", maxAttempts: 5 }),
-    ).toEqual({ key: "k", queue: "other", maxAttempts: 5 })
+      mergeOptions(
+        { key: "k", queue: "q", maxAttempts: 3, priority: 1 },
+        { queue: "other", maxAttempts: 5, priority: -1 },
+      ),
+    ).toEqual({ key: "k", queue: "other", maxAttempts: 5, priority: -1 })
   })
 
   test("keeps a field that an override gives as undefined, and removes one that it gives as null", () => {
@@ -52,7 +55,11 @@ describe("mergeOptions", () => {
 describe("toEnqueueParams", () => {
   test("turns options into the parameters of the core", () => {
     expect(
-      toEnqueueParams("t", { id: 1 }, { key: "k", queue: "q", maxAttempts: 3, delay: 5 }),
+      toEnqueueParams(
+        "t",
+        { id: 1 },
+        { key: "k", queue: "q", maxAttempts: 3, priority: 2, delay: 5 },
+      ),
     ).toEqual({
       task: "t",
       payload: { id: 1 },
@@ -63,6 +70,7 @@ describe("toEnqueueParams", () => {
       delay: 5,
       maxWait: null,
       maxAttempts: 3,
+      priority: 2,
       resetAttempts: undefined,
     })
   })
@@ -138,7 +146,7 @@ describe("toEnqueueParams", () => {
     }
   })
 
-  test("accepts delay and maxWait from 0 to 1e12 seconds, runAt in the years 1 to 9999, and maxAttempts from 1 to the largest int", () => {
+  test("accepts delay and maxWait from 0 to 1e12 seconds, runAt in the years 1 to 9999, maxAttempts from 1 to the largest int, and priority from -32768 to 32767", () => {
     for (const o of [
       { delay: 0 },
       { delay: 1e12 },
@@ -148,12 +156,14 @@ describe("toEnqueueParams", () => {
       { runAt: new Date("9999-12-31T23:59:59.999Z") },
       { maxAttempts: 1 },
       { maxAttempts: 2 ** 31 - 1 },
+      { priority: -32768 },
+      { priority: 32767 },
     ] as const) {
       expect(() => toEnqueueParams("t", null, o)).not.toThrow()
     }
   })
 
-  test("rejects delay, maxWait, runAt, and maxAttempts outside their ranges", () => {
+  test("rejects delay, maxWait, runAt, maxAttempts, and priority outside their ranges", () => {
     for (const [o, message] of [
       [{ delay: -1 }, "delay must be a number of seconds from 0 to 1e12, got -1"],
       [{ delay: 1e12 + 1 }, "delay must be"],
@@ -172,6 +182,9 @@ describe("toEnqueueParams", () => {
       [{ maxAttempts: 0 }, "maxAttempts must be an integer from 1 to 2147483647, got 0"],
       [{ maxAttempts: 2.5 }, "maxAttempts must be"],
       [{ maxAttempts: 2 ** 31 }, "maxAttempts must be"],
+      [{ priority: -32769 }, "priority must be an integer from -32768 to 32767, got -32769"],
+      [{ priority: 32768 }, "priority must be"],
+      [{ priority: 0.5 }, "priority must be"],
     ] as const) {
       expect(() => toEnqueueParams("t", null, o)).toThrow(RangeError)
       expect(() => toEnqueueParams("t", null, o)).toThrow(message)

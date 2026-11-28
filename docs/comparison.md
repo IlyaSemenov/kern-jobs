@@ -17,7 +17,7 @@ Consider another queue when you need what kern-jobs does not have yet:
 - Waking workers by LISTEN/NOTIFY as soon as a job is enqueued, as [Graphile Worker](https://github.com/graphile/worker/blob/v0.18.0/website/docs/faq.md?plain=1#L22-L33) and [pg-boss](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/workers.md#low-latency-dispatch-with-listen-notify) can: a worker of kern-jobs polls for due jobs, every second unless you pass a shorter [`pollInterval`](./workers/#run-several-jobs-at-once).
 - A queue that a failed job blocks until it is retried, as the policy `key_strict_fifo` of pg-boss does; a queue of kern-jobs moves on to its next job.
 - Running recurring jobs in a local time zone or on an RRULE calendar with [pg-boss](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/scheduling.md#rrule-expressions).
-- Priorities, rate limits, dependencies between jobs, or a dashboard.
+- Rate limits, dependencies between jobs, or a dashboard.
 
 kern-jobs is in early development, and its API changes between minor versions.
 
@@ -30,6 +30,7 @@ kern-jobs is in early development, and its API changes between minor versions.
 | [One pending job per entity](#one-pending-job-per-entity)                | Keys                                                                             | Job keys                                                                      | Queue policies, with other rules                               |
 | [Debounce with a bound on postponing](#debounce)                         | Built in                                                                         | Without a bound                                                               | Time slots of a fixed length                                   |
 | [Jobs of an entity one at a time](#jobs-of-an-entity-one-at-a-time)      | Queues                                                                           | Named queues                                                                  | `key_strict_fifo`, which also blocks on a failed job           |
+| [Priorities](#priorities)                                                | Higher first, across queues; a queue keeps its order                             | Smaller first; a named queue starts its most urgent job                       | Higher first, within one queue                                 |
 | [Recurring jobs](#recurring-jobs)                                        | UTC calendar, one enqueue within a recovery window                               | UTC crontab, backfill of each eligible occurrence                             | Cron or RRULE in a time zone, one catch-up job                 |
 | [Jobs of a worker that dies](#jobs-of-a-worker-that-dies)                | After a lease, 60 s by default, or when a worker of its id starts                | Locked for at least 4 hours                                                   | Released after a heartbeat timeout or their expiration         |
 | [Stopping a worker](#stopping-a-worker)                                  | Can return an interrupted job without spending its attempt                       | A job that throws after the abort spends its attempt                          | Jobs still running at the timeout fail                         |
@@ -73,6 +74,16 @@ With kern-jobs, a [queue](./tasks/queues) runs one of its jobs at a time.
 
 - Graphile Worker: a [named queue](https://github.com/graphile/worker/blob/v0.18.0/website/docs/library/add-job.md) runs its jobs one at a time.
 - pg-boss: the queue policy [`key_strict_fifo`](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/queues.md?plain=1#L43) runs the jobs of a key one at a time, and also holds them back while one of them waits for a retry or has failed; this comparison has not evaluated its other policies for this scenario.
+
+## Priorities
+
+With kern-jobs, a worker with a free slot chooses the job of the highest priority among the due jobs that it can start, and a queue starts its jobs in their order, at the priority of its next job; an enqueue with the key of a pending job gives it the higher of the two priorities; see [Priorities](./tasks/priorities).
+
+- Graphile Worker: a numerically smaller [`priority`](https://github.com/graphile/worker/blob/v0.18.0/website/docs/sql-add-job.md?plain=1#L36-L39) runs first.
+  A worker takes the ready jobs of all named queues and of no queue by priority and run time, skipping the queues that run a job, so a named queue starts its [most urgent ready job](https://github.com/graphile/worker/blob/v0.18.0/src/sql/getJobs.ts#L155-L166) next rather than its oldest one.
+  A job key in the mode `replace` or `preserve_run_at` [overwrites the priority](https://github.com/graphile/worker/blob/v0.18.0/sql/000020.sql#L157) of the pending job with that of the new job, or with 0 when it gives none, so an enqueue may lower it.
+- pg-boss: a higher [`priority`](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L23-L25) runs first, and a fetch takes the jobs of [one queue](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L2750-L2758) by priority, so a priority orders only the jobs of its queue.
+  [`upsert`](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L310-L312) gives a pending job of its key the priority that it is given, also a lower one.
 
 ## Recurring jobs
 

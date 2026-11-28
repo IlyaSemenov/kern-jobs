@@ -17,8 +17,8 @@ Fail runs one transaction on a connection that the driver reserves for it ([Driv
 4. Another row with a key locks the pending row of its `(scope, task, key)` that is not sealed, the competitor, and then:
    - without a competitor, it returns to pending as in step 3;
    - with a competitor that is a batch job, the row returns to pending as in step 3 without its key, as the [reaper](leases.md) returns it, since it merges into no batch;
-   - with a competitor of key mode `keep`, the competitor is deleted, and the row returns to pending with its own attempts and backoff, so the first event still wins;
-   - with a competitor of key mode `replace` or `debounce`, the row is deleted as superseded, since the competitor carries a newer event, and the competitor does not change.
+   - with a competitor of key mode `keep`, the competitor is deleted, and the row returns to pending with its own attempts and backoff, so the first event still wins, and with the higher priority of the two;
+   - with a competitor of key mode `replace` or `debounce`, the row is deleted as superseded, since the competitor carries a newer event, and the competitor changes only to take the priority of the row when that is higher, by an update of the competitor that the transaction already locked.
 
 The merge reads the key mode of the competitor, set by its latest enqueue, which during a rolling deploy comes from the newest producer code ([decision](../decisions/settlement/merge-on-failure.md)).
 The worker computes the backoff from the retry policy of the task, and SQL receives it in seconds.
@@ -27,6 +27,7 @@ A producer can insert a competitor after step 4 finds none; then the return to p
 A producer that waits for an uncommitted return to pending merges into the returned row after the commit.
 
 Attempts belong to the row: a merge never moves them, and a terminal outcome is always recorded as `failed`, never deleted by a merge.
+A merge keeps the higher priority of the two rows, as the merge of an enqueue does ([Enqueue](enqueue.md#key-modes)), and a row that returns without a merge keeps its own.
 
 ## Partial failure of a batch
 
@@ -44,7 +45,7 @@ It runs the transaction of fail with these differences:
 
 - It never makes the row `failed`, also on its last attempt.
 - The row returns to pending with `attempts` less one, `run_at`, `not_before`, and `window_started_at` at now, and its `last_error` kept.
-- A competitor of its key merges as in fail: `keep` deletes the competitor, `replace` or `debounce` deletes the row as superseded, and a batch job makes the row lose its key; a `23505` retries the transaction as in fail.
+- A competitor of its key merges as in fail: `keep` deletes the competitor, `replace` or `debounce` deletes the row as superseded, either keeping the higher priority, and a batch job makes the row lose its key; a `23505` retries the transaction as in fail.
 - A batch job returns sealed with its id and its payload, or only the items of a [partial failure](#partial-failure-of-a-batch), as in fail.
 
 ## Connection loss

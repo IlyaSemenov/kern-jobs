@@ -11,7 +11,7 @@ It deletes pending and failed jobs through `jobs` or by a statement of its own (
 
 Retry returns a `failed` job to pending in place, and returns `null` for an id of another state or of no job:
 
-- The job keeps every column but those of a new cycle of attempts: its id, task, scope, key, key mode, queue, payload, `max_attempts`, `created_at`, `locked_at`, and `last_error`, which tells why it failed until it runs again.
+- The job keeps every column but those of a new cycle of attempts: its id, task, scope, key, key mode, queue, payload, `max_attempts`, priority, `created_at`, `locked_at`, and `last_error`, which tells why it failed until it runs again.
 - `attempts` becomes 0, a full budget, so that a retry after a fix of its cause survives transient errors again ([decision](../decisions/administration/retry-resets-attempts.md)).
 - `run_at` and `window_started_at` become now, `not_before` and `failed_at` null, as a new enqueue sets them: a retry has no backoff.
 - When a pending job of its `(scope, task, key)` that is not sealed exists, it changes neither job and returns the id of the pending one, in every key mode, so that the operator decides which of them runs ([decision](../decisions/administration/retry-keeps-both-jobs.md)).

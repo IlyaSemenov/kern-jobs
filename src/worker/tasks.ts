@@ -65,6 +65,7 @@ export function toJobInfo(job: ClaimedJob): JobInfo {
     scope: job.scope === "" ? null : job.scope,
     attempt: job.attempts,
     maxAttempts: job.maxAttempts,
+    priority: job.priority,
     key: job.key,
     queue: job.queue,
   }

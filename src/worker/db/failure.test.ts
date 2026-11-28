@@ -79,6 +79,7 @@ describe("claim stamps", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     await enqueue(testSchema.conn, testSchema.table, { task: "u", now: T(0) })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       ...stamping,
       tasks: ["t", "u"],
       limit: 2,
@@ -95,6 +96,7 @@ describe("claim stamps", () => {
     expect(await failAt(first)).toBe("retry")
     const last = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         ...stamping,
         failureMaxAttempts: {},
         limit: 1,
@@ -114,6 +116,7 @@ describe("claim stamps", () => {
     }
     const claim = (task: string, budget: number | undefined) =>
       claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "w",
         tasks: [task],
         failureMaxAttempts: budget === undefined ? {} : { [task]: budget },
@@ -138,13 +141,14 @@ describe("claim stamps", () => {
 })
 
 describe("terminal fail", () => {
-  test("inserts one pending failure job of the failure task of the task and of the stamped budget, of the scope of the job, due at once, without a key or a queue, with the JobFailure of the stored row", async () => {
+  test("inserts one pending failure job of the failure task of the task and of the stamped budget, of the scope and the priority of the job, due at once, without a key or a queue, with the JobFailure of the stored row", async () => {
     const claim = await claimed({
       scope: "s1",
       key: "k",
       queue: "q",
       payload: { a: 1, nested: { n: null } },
       maxAttempts: 1,
+      priority: 3,
     })
     expect(await failAt(claim)).toBe("failed")
     const source = only(await jobs(testSchema.conn.query, sql`task = 't'`))
@@ -159,6 +163,7 @@ describe("terminal fail", () => {
       notBefore: null,
       attempts: 0,
       maxAttempts: 7,
+      priority: 3,
       state: "pending",
       claimId: null,
       lastError: null,
@@ -177,6 +182,7 @@ describe("terminal fail", () => {
         scope: "s1",
         attempt: 1,
         maxAttempts: 1,
+        priority: 3,
         key: "k",
         queue: "q",
       },
@@ -267,7 +273,7 @@ describe("terminal fail", () => {
       retried: true,
     })
     const again = only(
-      await claimPlain(testSchema.conn.query, { ...stamping, limit: 1, now: T(4) }),
+      await claimPlain(testSchema.conn.query, { level: 0, ...stamping, limit: 1, now: T(4) }),
     )
     expect(await failAt(again, { now: T(5) })).toBe("failed")
     const ids = (await failureJobs()).map(r => (r.payload as { id: string }).id)
@@ -370,12 +376,17 @@ describe("atomicity and uniqueness", () => {
 
 describe("reaper", () => {
   test("a stamped job whose lease expired on its last attempt fails and inserts its failure job, and the reap reports only the job", async () => {
-    const claim = await claimed({ scope: "s1", payload: 5, maxAttempts: 1 })
+    const claim = await claimed({ scope: "s1", payload: 5, maxAttempts: 1, priority: -2 })
     expect(await reap(testSchema.conn.query, { now: T(11) })).toEqual([
       { id: claim.id, state: "failed", detached: false },
     ])
     const job = only(await failureJobs())
-    expect([job.scope, job.maxAttempts, secondsOf(job.runAt)]).toEqual(["s1", 7, 11])
+    expect([job.scope, job.maxAttempts, job.priority, secondsOf(job.runAt)]).toEqual([
+      "s1",
+      7,
+      -2,
+      11,
+    ])
     expect(job.payload).toEqual({
       id: claim.claimId,
       reason: "lease-expired",
@@ -387,6 +398,7 @@ describe("reaper", () => {
         scope: "s1",
         attempt: 1,
         maxAttempts: 1,
+        priority: -2,
         key: null,
         queue: null,
       },

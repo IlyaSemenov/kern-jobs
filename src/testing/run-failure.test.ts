@@ -11,7 +11,7 @@ import { runFailure } from "./run-failure"
 describe("failure", () => {
   test("gives the id 1, handler-error, a default error, the current time, the payload, and the metadata of a job of the payload on its last attempt", async () => {
     const onFailure = mock((_failure: JobFailure<{ id: number }>, _context: HandlerContext) => {})
-    const task = defineTask("t", { queue: "q", maxAttempts: 3 })
+    const task = defineTask("t", { queue: "q", maxAttempts: 3, priority: 2 })
       .withPayload<{ id: number }>()
       .withKey(payload => `k:${payload.id}`)
     const before = Date.now()
@@ -25,7 +25,16 @@ describe("failure", () => {
       reason: "handler-error",
       error: { message: "job failed" },
       failedAt: expect.any(String),
-      job: { id: "1", task: "t", scope: null, attempt: 3, maxAttempts: 3, key: "k:7", queue: "q" },
+      job: {
+        id: "1",
+        task: "t",
+        scope: null,
+        attempt: 3,
+        maxAttempts: 3,
+        priority: 2,
+        key: "k:7",
+        queue: "q",
+      },
       payload: { id: 7 },
     })
     expect(failure.failedAt).toBe(new Date(failure.failedAt).toISOString())
@@ -33,9 +42,9 @@ describe("failure", () => {
     expect(Date.parse(failure.failedAt)).toBeLessThanOrEqual(Date.now())
   })
 
-  test("gives the context of the failure job: the id after that of the failed job, the first attempt, the attempts of onFailure, and no key or queue", async () => {
+  test("gives the context of the failure job: the id after that of the failed job, its priority, the first attempt, the attempts of onFailure, and no key or queue", async () => {
     const handler = mock((_failure: JobFailure, _context: HandlerContext) => {})
-    const task = defineTask("t", { key: "k", queue: "q", maxAttempts: 3 })
+    const task = defineTask("t", { key: "k", queue: "q", maxAttempts: 3, priority: 2 })
     const implementation = task.implement(() => {}, { onFailure: { handler, maxAttempts: 7 } })
     await runFailure(implementation)
     // An id beyond the precision of a number.
@@ -45,6 +54,7 @@ describe("failure", () => {
       scope: null,
       attempt: 1,
       maxAttempts: 7,
+      priority: 2,
       key: null,
       queue: null,
     })
@@ -61,7 +71,15 @@ describe("failure", () => {
       reason: "lease-expired",
       error: { message: "lease expired" },
       failedAt: "2030-01-01T00:00:00.000Z",
-      job: { id: "4", task: "u", attempt: 2, maxAttempts: 3, key: null, queue: undefined },
+      job: {
+        id: "4",
+        task: "u",
+        attempt: 2,
+        maxAttempts: 3,
+        priority: -1,
+        key: null,
+        queue: undefined,
+      },
     })
     await runFailure(implementation, undefined, { reason: undefined, job: { maxAttempts: 4 } })
     expect(onFailure.mock.calls[0]![0]).toEqual({
@@ -69,7 +87,16 @@ describe("failure", () => {
       reason: "lease-expired",
       error: { message: "lease expired" },
       failedAt: "2030-01-01T00:00:00.000Z",
-      job: { id: "4", task: "u", scope: null, attempt: 2, maxAttempts: 3, key: null, queue: "q" },
+      job: {
+        id: "4",
+        task: "u",
+        scope: null,
+        attempt: 2,
+        maxAttempts: 3,
+        priority: -1,
+        key: null,
+        queue: "q",
+      },
       payload: undefined,
     })
     // The attempt follows maxAttempts of options.job.

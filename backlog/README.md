@@ -5,7 +5,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 
 ## Next
 
-- [Priority](priority.md): claiming ready jobs by priority, so that a burst of background jobs does not delay urgent ones; designed, ready to implement.
+- [Priority summary view](priority-summary-view.md): `job_priority_summary`, which shows whether urgent jobs starve the others; required before the release of priorities.
 - [Worker events](worker-events.md): public events of the worker beside `onError`.
 - [Testing helpers](testing-helpers.md): reading and running the pending jobs of a test in its transaction.
 - [Administration](administration.md): check a key, and act on many jobs at once.
@@ -14,6 +14,8 @@ Within Next and Later, items run roughly from the most important; the order is a
 ## Later
 
 - [Claiming with many queues](claiming-with-many-queues.md): the cost of a queue per entity, as Keys suggests.
+- [Plain peek](plain-peek.md): the peek of a claim cycle without recursion, once the minimum version is PostgreSQL 18.
+- [Levels without claimable heads](levels-without-claimable-heads.md): a claim cycle scans the queues at each priority whose due jobs wait behind the heads of their queues.
 - [Administration of scopes](administration-of-scopes.md): list the jobs of a scope.
 - [Shared heartbeat connection](shared-heartbeat-connection.md): one heartbeat connection for the workers of a process.
 - [Enqueue in an explicit transaction](enqueue-in-an-explicit-transaction.md): `jobs.using(client).enqueue(…)`.
@@ -27,6 +29,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Payload validation](payload-validation.md): by a Standard Schema of the task.
 - [Retention](retention.md): deleting failed jobs after a configured time, and keeping completed jobs for a configured time.
 - [Published benchmarks](published-benchmarks.md): throughput and latency on stated hardware, against pg-boss and Graphile Worker on the same workload.
+- [Generic plan of the claim of jobs without a queue](generic-plan-of-claim-plain.md): a sequential scan of the table under a generic plan.
 
 ## Without a use case
 
@@ -37,6 +40,8 @@ Ideas that wait for an application that needs them, or that are not planned.
 - [Job dependencies and workflows](job-dependencies-and-workflows.md): jobs that wait for other jobs.
 - [Dashboard](dashboard.md): a user interface over administration.
 - [Schedule extensions](schedule-extensions.md): time zones, recurrence rules, bounded multi-occurrence recovery, cheaper checks, lag monitoring, and scoped batch tasks.
+- [Slots reserved by priority](slots-reserved-by-priority.md): slots that only urgent jobs take.
+- [Priority within a queue](priority-within-a-queue.md): a shorter wait of an urgent job behind the background jobs of its queue, which still run one at a time.
 
 ## Keeping the backlog
 

@@ -97,6 +97,7 @@ describe("a running worker", () => {
             scope: null,
             attempt: 1,
             maxAttempts: 25,
+            priority: 0,
             key: "product:42",
             queue: null,
           },
@@ -216,6 +217,7 @@ describe("a running worker", () => {
       now: hourAgo,
     })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "dead",
       tasks: ["sessions.purgeExpired"],
       defaultLease: 10,

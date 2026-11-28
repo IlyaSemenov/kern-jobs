@@ -19,7 +19,7 @@ const reportTask = defineTask("reports.build", { scoped: true }).withPayload<{ i
 describe("enqueue", () => {
   test("records the task, the scope, the payload as passed, and the options of defineTask, withKey, withOptions, and the overrides as an enqueue merges them", async () => {
     const date = new Date("2030-01-01T00:00:00Z")
-    const optionsFor = mock((_payload: { at: Date }) => ({ delay: 5 }))
+    const optionsFor = mock((_payload: { at: Date }) => ({ delay: 5, priority: 1 }))
     const task = defineTask("t", { maxAttempts: 3, queue: "q" })
       .withPayload<{ at: Date }>()
       .withKey(payload => `k:${payload.at.getTime()}`)
@@ -32,7 +32,13 @@ describe("enqueue", () => {
         task: "t",
         scope: null,
         payload: { at: date },
-        options: { maxAttempts: 3, queue: null, key: `k:${date.getTime()}`, runAt: date },
+        options: {
+          maxAttempts: 3,
+          priority: 1,
+          queue: null,
+          key: `k:${date.getTime()}`,
+          runAt: date,
+        },
       },
     ])
   })
@@ -232,6 +238,14 @@ describe("enqueueItems", () => {
     maxItems: 3,
   })
 
+  test("records the priority of each enqueue rather than that of the pending job of its key, which a merge raises", async () => {
+    const jobs = createTestJobs()
+    await jobs.enqueue(indexProductTask, { productId: "1" }, { priority: 2 })
+    await jobs.enqueue(indexProductTask, { productId: "1" }, { priority: -1 })
+    await jobs.enqueueItems(publishPosts, [1], { priority: 1 })
+    expect(jobs.calls.map(call => call.options.priority)).toEqual([2, -1, 1])
+  })
+
   test("records one enqueue of the items, also of none, and resolves to the jobs that they fill one enqueue after another, in the order of the items", async () => {
     const jobs = createTestJobs()
     expect(await jobs.enqueueItems(publishPosts, [1, 2])).toEqual([{ id: "1", created: true }])
@@ -276,12 +290,12 @@ describe("enqueueItems", () => {
       jobs.enqueueItems(keyed, [{ siteId: "a" }], Object.create({ queue: "q" })),
     ).rejects.toThrow(
       new TypeError(
-        "An enqueue of batch task posts.publish takes only a key, got queue; its other options come from defineTask",
+        "An enqueue of batch task posts.publish takes only a key and a priority, got queue; its other options come from defineTask",
       ),
     )
     await expect(jobs.enqueueItems(publishPosts, [1], { kye: "site:a" } as never)).rejects.toThrow(
       new TypeError(
-        "An enqueue of batch task posts.publish takes only a key, got kye; its other options come from defineTask",
+        "An enqueue of batch task posts.publish takes only a key and a priority, got kye; its other options come from defineTask",
       ),
     )
     expect(keyFor).not.toHaveBeenCalled()
@@ -532,8 +546,14 @@ describe("runJob", () => {
     scope = "b"
     await jobs.runJob(implementation, { id: 2 }, { job: { attempt: 3 } })
     expect(handler.mock.calls.map(([payload, context]) => [payload, context.job])).toEqual([
-      [{ id: 1 }, { id: "1", scope: "a", attempt: 1, maxAttempts: 25, key: null, queue: "q" }],
-      [{ id: 2 }, { id: "1", scope: "b", attempt: 3, maxAttempts: 25, key: null, queue: "q" }],
+      [
+        { id: 1 },
+        { id: "1", scope: "a", attempt: 1, maxAttempts: 25, priority: 0, key: null, queue: "q" },
+      ],
+      [
+        { id: 2 },
+        { id: "1", scope: "b", attempt: 3, maxAttempts: 25, priority: 0, key: null, queue: "q" },
+      ],
     ])
   })
 
@@ -641,7 +661,16 @@ describe("runFailure", () => {
     const [failure, context] = onFailure.mock.calls[0]!
     expect(failure).toMatchObject({
       reason: "lease-expired",
-      job: { id: "1", task: "t", scope: "a", attempt: 25, maxAttempts: 25, key: null, queue: "q" },
+      job: {
+        id: "1",
+        task: "t",
+        scope: "a",
+        attempt: 25,
+        maxAttempts: 25,
+        priority: 0,
+        key: null,
+        queue: "q",
+      },
       payload: { id: 1 },
     })
     expect(context.job).toMatchObject({ id: "2", scope: "a", attempt: 1, key: null, queue: null })

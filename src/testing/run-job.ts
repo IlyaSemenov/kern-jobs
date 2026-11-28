@@ -34,7 +34,7 @@ export type RunJobArgs<P, Scope extends string | null> = null extends Scope
 /**
  * Runs the handler of a task implementation with a payload, as a worker runs a job of the task, and resolves to what the handler returns, or rejects with what it throws.
  * An `options.runHandler` runs the handler with the context that a worker gives it, and `runJob` then resolves or rejects as `runHandler` does.
- * The handler gets the payload as a worker reads it from the table, through JSON, so a `Date` becomes a string, and the metadata of a job that an enqueue of this payload without overrides would add: the key, the queue, and `maxAttempts` of the options of the task, the first attempt, and the id `"1"`; `options.job` replaces them.
+ * The handler gets the payload as a worker reads it from the table, through JSON, so a `Date` becomes a string, and the metadata of a job that an enqueue of this payload without overrides would add: the key, the queue, `maxAttempts`, and the priority of the options of the task, the first attempt, and the id `"1"`; `options.job` replaces them.
  * A task defined with `scoped: true` takes the scope of its job in `options.job.scope`; the job of another task has no scope unless `options.job.scope` gives one.
  * It rejects with the errors of an enqueue for the options of the task, `TypeError` for a scoped task without a scope, the errors of the `scope` of `createJobs` for a scope that is not one, and `RangeError` for a `job.id` string that is not a decimal integer from 1 to 2^63 − 1 without leading zeros, the form of the id of a job.
  * It does not handle `RetryError` and `TerminalError` as a worker does.
@@ -66,7 +66,7 @@ export async function runJobWithScope<P>(
 }
 
 /**
- * Returns the metadata of a job of a task with a payload that an enqueue without overrides would add, replaced by the fields of `job` other than `undefined`: the key, the queue, and `maxAttempts` of the options of the task, the attempt that `getDefaultAttempt` returns for `maxAttempts`, and the id `"1"`.
+ * Returns the metadata of a job of a task with a payload that an enqueue without overrides would add, replaced by the fields of `job` other than `undefined`: the key, the queue, `maxAttempts`, and the priority of the options of the task, the attempt that `getDefaultAttempt` returns for `maxAttempts`, and the id `"1"`.
  * The scope is that of `job`, or the one that `getDefaultScope` returns when it is `undefined`.
  * It throws `TypeError` for a scoped task without a scope, the errors of `checkScope` for an invalid scope, the errors of an enqueue for the options of the task, and the errors of `checkJobId` for an id that is not that of a job.
  * It reads each field of `job` at most once, the other fields after the checks of the scope and the options of the task, so that they throw first, except the key, which those of the options take as the key of an enqueue.
@@ -91,7 +91,7 @@ export function resolveJobInfo<P>(
   // The key of the job stands for the key of its enqueue, which the items of a batch task need, so `withKey` is not called for it.
   const key = job.key
   const params = getTaskEnqueueParams(task, payload, key === undefined ? undefined : { key })
-  const { id = "1", attempt, maxAttempts, queue } = job
+  const { id = "1", attempt, maxAttempts, priority, queue } = job
   checkJobId(id, "job.id")
   const jobMaxAttempts = maxAttempts ?? params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
   return {
@@ -99,6 +99,7 @@ export function resolveJobInfo<P>(
     scope,
     attempt: attempt ?? getDefaultAttempt(jobMaxAttempts),
     maxAttempts: jobMaxAttempts,
+    priority: priority ?? params.priority ?? 0,
     key: key === undefined ? (params.key ?? null) : key,
     queue: queue === undefined ? (params.queue ?? null) : queue,
   }

@@ -31,7 +31,7 @@ An enqueue merges the options of `defineTask`, the key of `withKey` and the opti
 
 - `readOptions` of `task/options.ts` copies each object of options, of `defineTask`, of `withOptions`, and the overrides of an enqueue or a schedule, before anything else uses it: it reads each field once by property access, so an inherited property and a getter of a class count as an own property does, and the precedence of the key, the checks, and the merge use the same values; `enqueueMany` reads its overrides once per call, also without payloads.
   It throws `TypeError` for options other than `undefined` that are `null`, an array, or not an object, and drops the fields that it does not read.
-  For a batch task, `readOverrides` also rejects an own enumerable property of the overrides other than `key` whose value is not `undefined`, such as a misspelled `key`, which would put the items into the batch of another key.
+  For a batch task, `readOverrides` also rejects an own enumerable property of the overrides other than `key` and `priority` whose value is not `undefined`, such as a misspelled `key`, which would put the items into the batch of another key.
 - An override of the key replaces the key of `withKey` without calling `withKey`, as for a task without it; the options of `withOptions` that give a key throw `TypeError`, since `withKey` gives it, and a key of `withKey` that is neither storable text nor, for a task that is not a batch task, `null` throws `TypeError`.
 
 - Each layer replaces the options it gives with a value other than `undefined`, so an option that a function or a wrapper passes through as `undefined` keeps the option of the layers before it.
@@ -48,14 +48,16 @@ An enqueue merges the options of `defineTask`, the key of `withKey` and the opti
   A run time in the past takes `runAt` rather than a negative `delay`.
 - `runAt` is a `Date` in the years 1 to 9999: a statement sends it as `toISOString` gives it, which PostgreSQL reads only for these years.
 - `maxAttempts` is an integer from 1 to 2^31 − 1, the largest `int`, which `checkCount` of `limits.ts` checks, as it checks the counts of the worker.
+- `priority` is an integer from −32768 to 32767, the range of `smallint`, which `checkPriority` of `limits.ts` checks; it is a number rather than named levels, so that an application places a level between two others without a change of kern-jobs, and a higher value is more urgent, so that a higher priority is a higher number ([Claiming](claiming.md#priorities)).
 - `delay` counts from `statement_timestamp()` of the enqueue in SQL, not from the clock of the producer.
 
 ## Batch tasks
 
 `jobs.enqueueItems` passes the items of an enqueue of a batch task with `maxItems` of the task to the core, which appends them as a [batch](enqueue.md#batches) ([decision](../decisions/enqueue/items-method.md)):
 
-- It merges the options of `defineTask`, the key of `withKey`, which it calls once for each item unless the overrides give a key, and the overrides, `BatchEnqueueOverrides`, which give only the key, since the other options apply to the whole batch ([decision](../decisions/tasks/with-key.md)); every job that its items fill takes them.
-- The checks throw `TypeError` for an override other than `key`, before `withKey` is called, for items that are not an array, for items whose keys of `withKey` differ, for items without a key, since the key identifies the batch, and for `keyMode: "keep"`, which a task of the shape of a batch task can give past `withBatchPayload`, before the client is called.
+- It merges the options of `defineTask`, the key of `withKey`, which it calls once for each item unless the overrides give a key, and the overrides, `BatchEnqueueOverrides`, which give only the key and the priority, since the other options apply to the whole batch ([decision](../decisions/tasks/with-key.md)); every job that its items fill takes them.
+  The priority is the exception, since it only raises: it raises the open batch that takes the items, by the [rule of the higher priority](enqueue.md#key-modes), and is that of the new jobs of the items.
+- The checks throw `TypeError` for an override other than `key` and `priority`, before `withKey` is called, for items that are not an array, for items whose keys of `withKey` differ, for items without a key, since the key identifies the batch, and for `keyMode: "keep"`, which a task of the shape of a batch task can give past `withBatchPayload`, before the client is called.
 - It resolves to `{ id, created }` of each job that took items, in the order of the items, and an empty array needs no key, runs no statement, and resolves to `[]`.
 - One call appends to one key; appends to several keys in one statement are not supported, and a transaction of several calls makes them all or none.
 - `jobs.enqueue` and `jobs.enqueueMany` reject a batch task, and `jobs.enqueueItems` a task that is not one, with `TypeError`, beside the types, which a cast or JavaScript bypasses.

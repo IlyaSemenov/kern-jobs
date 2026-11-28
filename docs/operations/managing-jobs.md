@@ -33,7 +33,7 @@ Once you have fixed the cause, such as a defect of the handler, retry the job by
 await jobs.retry(id)
 ```
 
-The job returns to pending with its payload and options and the full budget of its `maxAttempts`, and runs as soon as a worker is free, from its first attempt; `retry` resolves to `{ retried: true }`.
+The job returns to pending with its payload, options, and [priority](../tasks/priorities) and the full budget of its `maxAttempts`, and is due at once, from its first attempt; `retry` resolves to `{ retried: true }`.
 A job of a [queue](../tasks/queues) waits behind the jobs of its queue that are due.
 
 When its [key](../tasks/keys) has a pending job that takes new enqueues, such as one that an enqueue added after the failure, `retry` changes neither job and resolves to `{ retried: false, pendingId }`.

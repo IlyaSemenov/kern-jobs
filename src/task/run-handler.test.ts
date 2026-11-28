@@ -13,7 +13,7 @@ test("gives runHandler a run whose promise rejects also when the handler throws 
   }
   const context = {
     signal: new AbortController().signal,
-    job: { id: "1", scope: null, attempt: 1, maxAttempts: 25, key: null, queue: null },
+    job: { id: "1", scope: null, attempt: 1, maxAttempts: 25, priority: 0, key: null, queue: null },
     task: "search.indexProduct",
     payload: undefined,
   }

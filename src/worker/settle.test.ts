@@ -47,6 +47,7 @@ async function claimJob(): Promise<Claim> {
   await enqueue(testSchema.conn, testSchema.table, { task: "t" })
   return only(
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "w",
       tasks: ["t"],
       limit: 1,
@@ -121,6 +122,7 @@ for (const mode of ["before", "after"] as const) {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", maxAttempts: 1 })
     const claim = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "w",
         tasks: ["t"],
         limit: 1,

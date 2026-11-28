@@ -39,6 +39,8 @@ export interface JobInfo<Scope extends string | null = string | null> {
   /** Number of the attempt, from 1, which a retry of the failed job and an enqueue with `resetAttempts` start again; it is the last one when `attempt >= maxAttempts`. */
   attempt: number
   maxAttempts: number
+  /** Priority of the job, which a handler passes to the jobs that it enqueues for its own work, such as `{ priority: job.priority }`. */
+  priority: number
   key: string | null
   queue: string | null
 }

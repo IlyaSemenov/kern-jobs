@@ -25,6 +25,7 @@ const job: ClaimedJob = {
   queue: "search",
   attempts: 2,
   maxAttempts: 5,
+  priority: 3,
   payload: { productId: "42" },
   maxItems: null,
 }
@@ -52,6 +53,7 @@ describe("toWorkerTasks", () => {
             scope: null,
             attempt: 2,
             maxAttempts: 5,
+            priority: 3,
             key: "product:42",
             queue: "search",
           },
@@ -123,6 +125,7 @@ describe("toWorkerTasks", () => {
           scope: "tenant",
           attempt: 2,
           maxAttempts: 5,
+          priority: 3,
           key: "product:42",
           queue: "search",
         },
@@ -505,6 +508,7 @@ describe("a worker of a manifest", () => {
           scope: null,
           attempt: 1,
           maxAttempts: 1,
+          priority: 0,
           key: null,
           queue: null,
         },
@@ -682,6 +686,7 @@ describe("a worker of a manifest", () => {
       await enqueue(testSchema.conn, testSchema.table, { task: "orders.charge", maxAttempts: 1 })
       const claim = only(
         await claimPlain(testSchema.conn.query, {
+          level: 0,
           worker: "restarted",
           tasks: ["orders.charge"],
           limit: 1,

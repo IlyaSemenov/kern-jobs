@@ -36,13 +36,15 @@ export const sendEmailTask = defineTask("email.send", { maxAttempts: 5 }).withPa
 }>()
 ```
 
+To start the jobs of a task before or after the jobs of other tasks while the workers are busy, give it a `priority`, such as `-1` for background work; see [Priorities](./priorities).
+
 To compute the [key](./keys) from the payload, pass a function that returns it, or `null` for none, to `withKey`, and to compute other options, pass a function that returns them to `withOptions` after it:
 
 ```ts
 export const indexProductTask = defineTask("search.indexProduct", { delay: 5 })
-  .withPayload<{ productId: string; priority: boolean }>()
+  .withPayload<{ productId: string; importId?: string }>()
   .withKey(({ productId }) => `product:${productId}`)
-  .withOptions(({ priority }) => ({ queue: priority ? "search:priority" : null }))
+  .withOptions(({ importId }) => ({ queue: importId ? `import:${importId}` : null }))
 ```
 
 They replace the options of `defineTask` one by one, and the [overrides](./enqueue#overriding-options) of an enqueue replace them; `withKey` is not called for an enqueue that gives a key.

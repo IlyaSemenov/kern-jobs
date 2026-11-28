@@ -130,7 +130,15 @@ for (const [name, createDriver] of drivers) {
       )
       expect(await ran.promise).toEqual([
         { productId: "42" },
-        { id, scope: null, attempt: 1, maxAttempts: 3, key: "product:42", queue: null },
+        {
+          id,
+          scope: null,
+          attempt: 1,
+          maxAttempts: 3,
+          priority: 0,
+          key: "product:42",
+          queue: null,
+        },
       ])
       await worker.stop()
       expect([await jobRows(), reports]).toEqual([[], []])
@@ -294,7 +302,12 @@ for (const [name, createDriver] of drivers) {
       const slow: Driver = {
         async execute(statement) {
           const result = await driver.execute(statement)
-          if (!slowed && result.rows.length > 0 && statement.text.includes("/* kern-jobs:claim:")) {
+          // The peek of a claim cycle returns a row also without a job.
+          if (
+            !slowed &&
+            result.rows.length > 0 &&
+            /\/\* kern-jobs:claim:(plain|queued) /.test(statement.text)
+          ) {
             slowed = true
             await new Promise(resolve => setTimeout(resolve, 1000))
           }

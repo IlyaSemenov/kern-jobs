@@ -142,7 +142,7 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
   const payload = toKeptPayloadSql(o.items)
   const a = await db.job
     .where({ id: c.id, claimId: c.claimId, state: "active" })
-    .select("id", "scope", "task", "key", "attempts", "maxAttempts", "maxItems")
+    .select("id", "scope", "task", "key", "attempts", "maxAttempts", "maxItems", "priority")
     .forUpdate()
     .take()
     .optional()
@@ -169,11 +169,12 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
   }
   // A null error keeps the error of the latest failure, since a requeue records none.
   const backoff = param(t.doublePrecision, o.backoff)
-  const toPending = (detach = false) =>
+  const toPending = ({ detach = false, priority = a.priority } = {}) =>
     db.$query`
       update ${returned} set ${columnNameOf(returned.state)} = 'pending',
         ${columnNameOf(returned.attempts)} = ${returned.attempts} - ${o.refund ? 1 : 0},
         ${columnNameOf(returned.key)} = case when ${param(t.boolean, detach)} then null else ${returned.key} end,
+        ${columnNameOf(returned.priority)} = ${param(t.smallint, priority)},
         ${columnNameOf(returned.runAt)} = n.t + make_interval(secs => ${backoff}),
         ${columnNameOf(returned.notBefore)} = n.t + make_interval(secs => ${backoff}),
         ${columnNameOf(returned.windowStartedAt)} = n.t, ${columnNameOf(returned.claimId)} = null,
@@ -190,7 +191,7 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
   // The unique index of the open keys allows at most one competitor.
   const b = await db.job
     .where({ state: "pending", scope: a.scope, task: a.task, key: a.key, sealed: false })
-    .select("id", "keyMode", "maxItems")
+    .select("id", "keyMode", "maxItems", "priority")
     .forUpdate()
     .take()
     .optional()
@@ -202,17 +203,24 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
   }
   // An open batch has none of the payload of the row, which merges into no batch, so the row runs on its own without its key, as the reaper returns it.
   if (b.maxItems !== null) {
-    await toPending(true)
+    await toPending({ detach: true })
     return "retry"
   }
   // The pending row carries the mode of the latest enqueue, which is the newest producer code during a rolling deploy.
   // Attempts stay with their rows: neither branch moves them.
+  // The surviving row takes the higher priority of the two, as a merge of an enqueue does; both rows are locked, and the priority of a pending row only rises.
   if (b.keyMode === "keep") {
     await db.job.find(b.id).comment(toStatementLabel("settle:delete-competitor")).delete()
-    await toPending()
+    await toPending({ priority: Math.max(a.priority, b.priority) })
     return "replaced-pending"
   }
   await db.job.find(a.id).comment(toStatementLabel("settle:delete-claim")).delete()
+  if (b.priority < a.priority) {
+    await db.job
+      .find(b.id)
+      .comment(toStatementLabel("settle:raise-competitor"))
+      .update({ priority: a.priority })
+  }
   return "superseded"
 }
 

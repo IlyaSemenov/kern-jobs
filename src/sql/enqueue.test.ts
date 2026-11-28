@@ -108,6 +108,12 @@ test("stores an absent payload as SQL NULL, read as undefined, and keeps a null 
   expect((await jobs(testSchema.conn.query)).map(row => row.payload)).toEqual([undefined, null])
 })
 
+test("stores the priority of the enqueue, and priority 0 without one", async () => {
+  await enqueue(testSchema.conn, testSchema.table, { task: "t", priority: -3 })
+  await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+  expect((await jobs(testSchema.conn.query)).map(row => row.priority)).toEqual([-3, 0])
+})
+
 describe("key modes with an existing pending job", () => {
   test("keep changes neither payload, run_at, nor max_attempts", async () => {
     const a = await enqueue(testSchema.conn, testSchema.table, {
@@ -165,6 +171,20 @@ describe("key modes with an existing pending job", () => {
     })
     expect((await jobs(testSchema.conn.query))[0]!.attempts).toBe(0)
   })
+
+  for (const mode of ["replace", "keep", "debounce"] as const) {
+    test(`${mode} keeps the higher priority of the pending job and of the enqueue`, async () => {
+      const options = { task: "t", key: "k", mode, delay: 1, maxWait: 10 }
+      for (const [priority, now] of [
+        [1, 0],
+        [-1, 1],
+        [3, 2],
+      ] as const) {
+        await enqueue(testSchema.conn, testSchema.table, { ...options, priority, now: T(now) })
+      }
+      expect(only(await jobs(testSchema.conn.query)).priority).toBe(3)
+    })
+  }
 
   test("a key is unique within (scope, task)", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
@@ -320,6 +340,26 @@ describe("enqueueMany", () => {
     ])
   })
 
+  test("inserts each job with its priority, and merges each job with a key into the higher priority", async () => {
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "a", priority: 2 })
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "b", priority: -2 })
+    await enqueueMany(testSchema.conn, testSchema.table, {
+      task: "t",
+      jobs: [
+        { key: "a", priority: 1 },
+        { key: "b", mode: "keep", priority: 1 },
+        { priority: -1 },
+        {},
+      ],
+    })
+    expect((await jobs(testSchema.conn.query)).map(row => [row.key, row.priority])).toEqual([
+      ["a", 2],
+      ["b", 1],
+      [null, -1],
+      [null, 0],
+    ])
+  })
+
   test("resolves to no results without a statement for no jobs", async () => {
     const target = { execute: () => Promise.reject(new Error("no statement")) }
     expect(await enqueueMany(target, testSchema.table, { task: "t", jobs: [] })).toEqual([])
@@ -420,6 +460,31 @@ describe("enqueueInScopes", () => {
     ])
   })
 
+  test("gives each scope the higher priority of its pending job of the key and of the enqueue", async () => {
+    await enqueue(testSchema.conn, testSchema.table, {
+      task: "t",
+      key: "k",
+      scope: "a",
+      priority: 3,
+    })
+    await enqueue(testSchema.conn, testSchema.table, {
+      task: "t",
+      key: "k",
+      scope: "b",
+      priority: -3,
+    })
+    await enqueueInScopes(testSchema.conn, testSchema.table, { task: "t", key: "k", priority: 1 }, [
+      "a",
+      "b",
+      "c",
+    ])
+    expect((await jobs(testSchema.conn.query)).map(row => [row.scope, row.priority])).toEqual([
+      ["a", 3],
+      ["b", 1],
+      ["c", 1],
+    ])
+  })
+
   test("rejects a scope given twice, which would update the pending job of a key twice, with 21000, and enqueues in no scope", async () => {
     const error = await enqueueInScopes(
       testSchema.conn,
@@ -504,7 +569,9 @@ describe("concurrent producers", () => {
 describe("event during active", () => {
   test("creates a second pending row; the active job keeps its key and completes", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", payload: 1, now: T(0) })
-    const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }),
+    )
     const b = await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
@@ -524,9 +591,9 @@ describe("event during active", () => {
 
   test("the next pending row of a key starts while the active job runs", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", payload: 1, now: T(0) })
-    only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(0) }))
+    only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(0) }))
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", payload: 2, now: T(1) })
-    only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) }))
+    only(await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) }))
     expect((await jobs(testSchema.conn.query)).map(r => [r.state, r.key, r.payload])).toEqual([
       ["active", "k", 1],
       ["active", "k", 2],
@@ -538,7 +605,7 @@ describe("event during active", () => {
     const worker = await testSchema.connect()
     const producer = await testSchema.connect()
     await worker.query`begin`
-    const claim = only(await claimPlain(worker.query, { ...W, limit: 1, now: T(0) }))
+    const claim = only(await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(0) }))
     const event = enqueue(producer, testSchema.table, {
       task: "t",
       key: "k",
@@ -652,7 +719,9 @@ describe("batches", () => {
   test("a partial batch takes items after its run time until a worker claims it", async () => {
     const [open] = await append([1])
     expect(await append([2], { now: T(5) })).toEqual([{ id: open!.id, created: false }])
-    const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(6) }))
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(6) }),
+    )
     expect(claim.job.payload).toEqual([1, 2])
     const [next] = await append([3], { now: T(7) })
     expect(next!.created).toBe(true)
@@ -732,6 +801,26 @@ describe("batches", () => {
     ])
   })
 
+  test("an append raises the open batch that takes items to the higher priority, and the jobs of the items that do not fit take the priority of the enqueue", async () => {
+    await append([1], { priority: 2 })
+    await append([2], { priority: -1 })
+    await append([3, 4, 5, 6, 7], { priority: 1 })
+    expect((await jobs(testSchema.conn.query)).map(row => [row.payload, row.priority])).toEqual([
+      [[1, 2, 3], 2],
+      [[4, 5, 6], 1],
+      [[7], 1],
+    ])
+  })
+
+  test("an open batch of another maxItems that an append seals without items keeps its priority", async () => {
+    await append([1, 2], { priority: -1 })
+    await append([3], { maxItems: 2, priority: 1 })
+    expect((await jobs(testSchema.conn.query)).map(row => [row.payload, row.priority])).toEqual([
+      [[1, 2], -1],
+      [[3], 1],
+    ])
+  })
+
   describe("concurrency", () => {
     test("a producer waits for the uncommitted batch of another, and appends to it after its commit", async () => {
       const [p1, p2] = [await testSchema.connect(), await testSchema.connect()]
@@ -784,7 +873,7 @@ describe("batches", () => {
       const [open] = await append([1])
       const worker = await testSchema.connect()
       await worker.query`begin`
-      const claim = only(await claimPlain(worker.query, { ...W, limit: 1, now: T(1) }))
+      const claim = only(await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(1) }))
       const producer = await testSchema.connect()
       const event = append([2, 3], { now: T(1) }, producer)
       await waitForLock(testSchema.conn, producer.pid)
@@ -856,9 +945,13 @@ describe("an uncommitted enqueue keeps the pending row from being claimed", () =
         maxWait: 10,
         now: T(1),
       })
-      expect(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(5) })).toEqual([])
+      expect(
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(5) }),
+      ).toEqual([])
       await producer.query`commit`
-      expect(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(5) })).toHaveLength(1)
+      expect(
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(5) }),
+      ).toHaveLength(1)
     })
   }
 
@@ -867,7 +960,7 @@ describe("an uncommitted enqueue keeps the pending row from being claimed", () =
     const producer = await testSchema.connect()
     await producer.query`begin`
     await enqueue(producer, testSchema.table, { task: "t", key: "k", now: T(0) })
-    const claim = claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(1) })
+    const claim = claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(1) })
     expect(await isPending(claim, 200)).toBe(false)
     await producer.query`rollback`
   })
@@ -952,7 +1045,12 @@ async function runTicks(
       ledger.event("k", tick, r.id)
     }
     const doClaim = async () => {
-      for (const claim of await claimPlain(conn.query, { ...W, limit: 10, now: T(tick) })) {
+      for (const claim of await claimPlain(conn.query, {
+        level: 0,
+        ...W,
+        limit: 10,
+        now: T(tick),
+      })) {
         const r = (await o.onClaim?.(claim, tick)) ?? "done"
         if (r === "done") {
           ledger.execute(claim, tick)
@@ -1050,9 +1148,13 @@ describe("debounce: maxWait bounds the computed deadline, not the claim", () => 
       now: T(2),
     })
     for (let tick = 2; tick < 15; tick += 0.5)
-      expect(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(tick) })).toEqual([])
+      expect(
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(tick) }),
+      ).toEqual([])
     await producer.query`commit`
-    const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(15) }))
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(15) }),
+    )
     // Deadline min(2 + 2, 0 + 10) = 4 respected; the claim is 11 s late, 5 s past window start + maxWait.
     expect([secondsOf(only(await jobs(testSchema.conn.query)).runAt), claim.lag]).toEqual([4, 11])
   })
@@ -1197,9 +1299,13 @@ describe("debounce under concurrency", () => {
       payload: "edge",
       now: T(10),
     })
-    expect(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(10) })).toEqual([])
+    expect(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(10) }),
+    ).toEqual([])
     await producer.query`commit`
-    const claim = only(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(10) }))
+    const claim = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(10) }),
+    )
     expect(claim.job.payload).toBe("edge")
   })
 
@@ -1214,7 +1320,7 @@ describe("debounce under concurrency", () => {
     const worker = await testSchema.connect()
     const producer = await testSchema.connect()
     await worker.query`begin`
-    await claimPlain(worker.query, { ...W, limit: 1, now: T(10) })
+    await claimPlain(worker.query, { level: 0, ...W, limit: 1, now: T(10) })
     const event = enqueue(producer, testSchema.table, {
       task: "t",
       key: "k",
@@ -1253,6 +1359,7 @@ describe("debounce under concurrency", () => {
         }),
         (async () => {
           for (const claim of await claimPlain(worker.query, {
+            level: 0,
             ...W,
             limit: 100,
             now: T(tick),
@@ -1295,7 +1402,9 @@ describe("debounce under concurrency", () => {
         ...DEBOUNCE,
         now: T(tick),
       })
-      expect(await claimPlain(testSchema.conn.query, { ...W, limit: 1, now: T(tick) })).toEqual([])
+      expect(
+        await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(tick) }),
+      ).toEqual([])
       await producer.query`commit`
     }
     const row = only(await jobs(testSchema.conn.query))

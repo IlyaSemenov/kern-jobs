@@ -48,7 +48,7 @@ export type RunFailureArgs<P, Scope extends string | null> = null extends Scope
  * Runs the `onFailure` of a task implementation, as a worker runs it after a job of the task with the payload failed for good, and resolves to what `onFailure` returns, or rejects with what it throws.
  * An `options.runHandler` runs `onFailure` as it runs a handler in `runJob`, with the name of the failure task, and `runFailure` then resolves or rejects as `runHandler` does.
  * The first argument of `onFailure` is a `JobFailure`: the id `"1"`, the reason `handler-error`, the error message that the worker records for the reason, or `job failed` for an error of the handler, the current time as `failedAt`, the payload of the failed job through JSON, as a worker reads it from the table, and as `job` the metadata of the failed job on its last attempt, as `runJob` gives them; `options` replaces them.
- * Its context is that of the failure job: the id after that of the failed job, the scope of the failed job, the first attempt, the attempts of `onFailure`, and no key or queue.
+ * Its context is that of the failure job: the id after that of the failed job, the scope and the priority of the failed job, the first attempt, the attempts of `onFailure`, and no key or queue.
  * A task defined with `scoped: true` takes the scope of the failed job in `options.job.scope`; the job of another task has no scope unless `options.job.scope` gives one.
  * It rejects with `TypeError` for an implementation without `onFailure`, and with the errors of `runJob` for the options of the task, the scope, and `job.id`.
  */
@@ -90,8 +90,12 @@ export async function runFailureWithScope<P>(
     // The payload as the table stores it: an enqueue serializes it as the root of its JSON, not as a field of the failure.
     payload: decodePayload(encodePayload(payload)) as P,
   }
-  // The failure job has the scope of the failed job, and the id after its id, since the identity of the table gives the failure job, inserted later, a greater one; `runJobWithScope` passes the failure through JSON.
-  const failureJob = { id: String(BigInt(info.id) + 1n), scope: info.scope }
+  // The failure job has the scope and the priority of the failed job, and the id after its id, since the identity of the table gives the failure job, inserted later, a greater one; `runJobWithScope` passes the failure through JSON.
+  const failureJob = {
+    id: String(BigInt(info.id) + 1n),
+    scope: info.scope,
+    priority: info.priority,
+  }
   const failureOptions = { signal, runHandler, job: failureJob }
   return await runJobWithScope(failure, jobFailure, failureOptions, () => info.scope)
 }

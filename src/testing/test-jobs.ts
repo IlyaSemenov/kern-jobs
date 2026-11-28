@@ -24,11 +24,13 @@ export interface TestJobsOptions {
  * Options of a recorded enqueue: those of `defineTask`, of `withKey` and `withOptions`, and the overrides, merged as an enqueue merges them.
  * An option that no layer gave is absent, and so are `maxWait` outside `keyMode: "debounce"` and `resetAttempts` with `keyMode: "keep"`, which the enqueue ignores.
  * `key: true` is recorded as the empty key, `""`, which the enqueue stores.
+ * The priority is that of the enqueue, not that of the pending job of its key, which a merge raises to the higher of the two.
  */
 export interface TestEnqueueOptions {
   key?: string | null
   queue?: string | null
   maxAttempts?: number
+  priority?: number
   delay?: number
   runAt?: Date
   keyMode?: "replace" | "keep" | "debounce"
@@ -370,6 +372,7 @@ function toTestEnqueueOptions(params: EnqueueJob): TestEnqueueOptions {
   if (params.key !== undefined) options.key = params.key
   if (params.queue !== undefined) options.queue = params.queue
   if (params.maxAttempts != null) options.maxAttempts = params.maxAttempts
+  if (params.priority != null) options.priority = params.priority
   if (params.delay != null) options.delay = params.delay
   if (params.runAt != null) options.runAt = params.runAt
   if (params.mode != null) options.keyMode = params.mode

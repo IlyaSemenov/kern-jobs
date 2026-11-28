@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { ConnectionError, sql, type StatementExecutor } from "kern-orm/db"
 import { waitForLock } from "kern-orm/testing"
 
-import { enqueue } from "../../sql/enqueue"
+import { enqueue, enqueueMany, type EnqueueParams } from "../../sql/enqueue"
 import { toStatementLabel } from "../../sql/statement"
 import {
   createTestSchema,
@@ -27,7 +27,9 @@ import {
   type ClaimCycleStats,
   claimPlain,
   claimQueued,
+  type ClaimState,
   createClaimState,
+  peekLevels,
 } from "./claim"
 import type { WorkerDb } from "./db"
 import { schema } from "./db"
@@ -45,11 +47,32 @@ afterEach(async () => {
 
 const W = (worker: string) => ({ worker, tasks: ["t"] })
 
-test("plain and queued claims have distinct statement labels", async () => {
+test("the peek, plain claims, and queued claims have distinct statement labels", async () => {
   const { target, labels } = recordLabels(testSchema.conn)
-  await claimPlain(testSchema.db.$queryOn(target), { ...W("a"), limit: 1, now: T(0) })
-  await claimQueued(testSchema.db.$queryOn(target), { ...W("a"), now: T(0) })
-  expect(labels).toEqual((["claim:plain", "claim:queued"] as const).map(toStatementLabel))
+  await peekLevels(testSchema.db.$queryOn(target), { ...W("a"), now: T(0) })
+  await claimPlain(testSchema.db.$queryOn(target), { level: 0, ...W("a"), limit: 1, now: T(0) })
+  await claimQueued(testSchema.db.$queryOn(target), { level: 0, ...W("a"), now: T(0) })
+  expect(labels).toEqual(
+    (["claim:peek", "claim:plain", "claim:queued"] as const).map(toStatementLabel),
+  )
+})
+
+test("a cycle without ready jobs sends one statement, the peek", async () => {
+  await enqueue(testSchema.conn, testSchema.table, { task: "t", runAt: T(10), now: T(0) })
+  await enqueue(testSchema.conn, testSchema.table, { task: "t", queue: "q", runAt: T(10) })
+  const { target, labels } = recordLabels(testSchema.conn)
+  const state = createClaimState()
+  for (let i = 0; i < 2; i++) {
+    expect(
+      await claimCycle(
+        testSchema.db.$queryOn(target),
+        { ...W("a"), slots: 4, now: T(1) },
+        undefined,
+        state,
+      ),
+    ).toEqual([])
+  }
+  expect(labels).toEqual((["claim:peek", "claim:peek"] as const).map(toStatementLabel))
 })
 
 describe("tasks of the worker", () => {
@@ -161,17 +184,17 @@ describe("start order", () => {
     const a = await testSchema.connect()
     const b = await testSchema.connect()
     await a.query`begin`
-    const ra = await claimQueued(a.query, { ...W("a"), now: T(5) })
+    const ra = await claimQueued(a.query, { level: 0, ...W("a"), now: T(5) })
     expect(ra.kind === "job" && ra.claim.id).toBe(j1.id)
     // B does not block: the uncommitted claim of A holds the advisory lock of the queue.
-    const rb = claimQueued(b.query, { ...W("b"), now: T(5) })
+    const rb = claimQueued(b.query, { level: 0, ...W("b"), now: T(5) })
     expect(await isPending(rb, 300)).toBe(false)
     expect((await rb).kind).toBe("none")
     await a.query`commit`
-    expect((await claimQueued(b.query, { ...W("b"), now: T(5) })).kind).toBe("none")
+    expect((await claimQueued(b.query, { level: 0, ...W("b"), now: T(5) })).kind).toBe("none")
     if (ra.kind !== "job") throw new Error()
     expect(await complete(testSchema.db, ra.claim)).toBe(true)
-    const rb2 = await claimQueued(b.query, { ...W("b"), now: T(5) })
+    const rb2 = await claimQueued(b.query, { level: 0, ...W("b"), now: T(5) })
     expect(rb2.kind === "job" && rb2.claim.id).toBe(j2.id)
   })
 
@@ -200,7 +223,7 @@ describe("start order", () => {
       runAt: T(1),
       now: T(3),
     })
-    const r = claimQueued(testSchema.conn.query, { ...W("a"), now: T(5) })
+    const r = claimQueued(testSchema.conn.query, { level: 0, ...W("a"), now: T(5) })
     expect(await isPending(r, 300)).toBe(false)
     expect(await r).toEqual({ kind: "busy", queue: { scope: "", queue: "q" } })
     expect(await claimCycle(testSchema.conn.query, { ...W("a"), slots: 4, now: T(5) })).toEqual([])
@@ -226,7 +249,7 @@ describe("start order", () => {
     })
     const worker = await testSchema.connect({ pauses: ["claim_queue"] })
     const resume = await pauseAt(testSchema.conn, "claim_queue")
-    const claim = claimQueued(worker.query, { ...W("a"), now: T(5) })
+    const claim = claimQueued(worker.query, { level: 0, ...W("a"), now: T(5) })
     await waitForLock(testSchema.conn, worker.pid)
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -256,7 +279,7 @@ describe("start order", () => {
     })
     const worker = await testSchema.connect({ pauses: ["claim_queue"] })
     const resume = await pauseAt(testSchema.conn, "claim_queue")
-    const claim = claimQueued(worker.query, { ...W("a"), now: T(5) })
+    const claim = claimQueued(worker.query, { level: 0, ...W("a"), now: T(5) })
     await waitForLock(testSchema.conn, worker.pid)
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -285,7 +308,7 @@ describe("start order", () => {
     })
     const worker = await testSchema.connect({ pauses: ["claim_queue"] })
     const resume = await pauseAt(testSchema.conn, "claim_queue")
-    const claim = claimQueued(worker.query, { ...W("a"), now: T(5) })
+    const claim = claimQueued(worker.query, { level: 0, ...W("a"), now: T(5) })
     await waitForLock(testSchema.conn, worker.pid)
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -317,7 +340,7 @@ describe("start order", () => {
     })
     const worker = await testSchema.connect({ pauses: ["claim_queue"] })
     const resume = await pauseAt(testSchema.conn, "claim_queue")
-    const claim = claimQueued(worker.query, { ...W("a"), now: T(5) })
+    const claim = claimQueued(worker.query, { level: 0, ...W("a"), now: T(5) })
     await waitForLock(testSchema.conn, worker.pid)
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -328,7 +351,7 @@ describe("start order", () => {
     })
     await resume()
     expect(await claim).toEqual({ kind: "busy", queue: { scope: "", queue: "a" } })
-    const next = await claimQueued(testSchema.conn.query, { ...W("a"), now: T(5) })
+    const next = await claimQueued(testSchema.conn.query, { level: 0, ...W("a"), now: T(5) })
     expect(next.kind === "job" && next.claim.job.key).toBe("k0")
   })
 
@@ -350,7 +373,7 @@ describe("start order", () => {
     const b = await testSchema.connect({ pauses: ["claim_queue"] })
     const c = await testSchema.connect()
     const resume = await pauseAt(testSchema.conn, "claim_queue")
-    const stale = claimQueued(b.query, { ...W("b"), now: T(5) })
+    const stale = claimQueued(b.query, { level: 0, ...W("b"), now: T(5) })
     await waitForLock(testSchema.conn, b.pid)
     // A producer moves J2 before J3, and another worker claims J2 as the head.
     await enqueue(testSchema.conn, testSchema.table, {
@@ -360,7 +383,7 @@ describe("start order", () => {
       runAt: T(1),
       now: T(5),
     })
-    const rc = await claimQueued(c.query, { ...W("c"), now: T(5) })
+    const rc = await claimQueued(c.query, { level: 0, ...W("c"), now: T(5) })
     expect(rc.kind === "job" && rc.claim.job.key).toBe("k2")
     await resume()
     const err = await stale.catch(e => e)
@@ -380,6 +403,227 @@ function serial(db: WorkerDb) {
     return p
   }
 }
+
+describe("priorities", () => {
+  /** Enqueues a job of task `t` due at T(0), or at `now` when given, with the parameters `o`. */
+  const add = (o: Partial<EnqueueParams> = {}) =>
+    enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0), ...o })
+
+  /** Runs a claim cycle of worker `w` at T(1) with `slots` slots and the state `state`, and completes its claims unless `keep`. */
+  async function cycle(slots: number, state: ClaimState = createClaimState(), keep = false) {
+    const claims = await claimCycle(
+      testSchema.conn.query,
+      { ...W("w"), slots, now: T(1) },
+      undefined,
+      state,
+    )
+    if (!keep) for (const claim of claims) await complete(testSchema.db, claim)
+    return claims
+  }
+
+  /** Returns the ids of claims. */
+  const idsOf = (claims: Claim[]) => claims.map(claim => claim.id)
+
+  for (const background of ["plain", "queued"] as const) {
+    for (const urgent of ["plain", "queued"] as const) {
+      test(`after 100 ready ${background} jobs at -1, a ${urgent} job at 0 takes the next free slot`, async () => {
+        await enqueueMany(testSchema.conn, testSchema.table, {
+          task: "t",
+          jobs: Array.from({ length: 100 }, (_, i) => ({
+            priority: -1,
+            queue: background === "queued" ? `b${i}` : null,
+          })),
+          now: T(0),
+        })
+        const job = await add({
+          priority: 0,
+          queue: urgent === "queued" ? "u" : null,
+          now: T(0.5),
+        })
+        expect(idsOf(await cycle(1))).toEqual([job.id])
+      })
+    }
+  }
+
+  test("urgent jobs of one class take every slot before a background job of the other", async () => {
+    for (const urgent of ["plain", "queued"] as const) {
+      await testSchema.conn.query`delete from ${schema.job}`
+      const queue = (i: number, ofClass: "plain" | "queued", prefix: string) =>
+        ofClass === "queued" ? `${prefix}${i}` : null
+      const background = urgent === "plain" ? "queued" : "plain"
+      for (let i = 0; i < 4; i++) await add({ queue: queue(i, background, "b") })
+      const jobs = []
+      for (let i = 0; i < 4; i++) {
+        jobs.push(await add({ priority: 1, queue: queue(i, urgent, "u"), now: T(0.5) }))
+      }
+      expect(idsOf(await cycle(4)).sort()).toEqual(jobs.map(job => job.id).sort())
+    }
+  })
+
+  test("within one level, the slots split between the classes and the queues take turns", async () => {
+    // Jobs at a level below, which the slots never reach.
+    for (let i = 0; i < 4; i++) await add({ priority: -1, queue: i % 2 ? "low" : null })
+    for (let i = 0; i < 4; i++) {
+      await add({ priority: 1 })
+      for (const queue of ["q0", "q1", "q2"]) await add({ priority: 1, queue })
+    }
+    const state = createClaimState()
+    const served: (string | null)[][] = []
+    for (let i = 0; i < 3; i++) served.push((await cycle(2, state)).map(claim => claim.job.queue))
+    expect(served).toEqual([
+      [null, "q0"],
+      [null, "q1"],
+      [null, "q2"],
+    ])
+  })
+
+  test("a level that gets one slot in every cycle gives it to the classes in turn, and its queues take turns", async () => {
+    for (let i = 0; i < 6; i++) {
+      await add({ priority: 0 })
+      for (const queue of ["q0", "q1"]) await add({ priority: 0, queue })
+    }
+    const state = createClaimState()
+    const served: (string | null)[] = []
+    for (let i = 0; i < 6; i++) {
+      // Two urgent jobs without a queue fill two of the three slots in each cycle.
+      await add({ priority: 1 })
+      await add({ priority: 1 })
+      const claims = await cycle(3, state)
+      expect(claims.map(claim => claim.job.priority)).toEqual([1, 1, 0])
+      served.push(claims[2]!.job.queue)
+    }
+    expect(served).toEqual([null, "q0", null, "q1", null, "q0"])
+  })
+
+  test("the queues of a level take turns while a higher level serves a queue in every cycle", async () => {
+    // A cursor shared by the levels would let the searches of level 1, which serves "m", decide where those of level 0 start, so its queues would not take turns.
+    for (let i = 0; i < 4; i++) {
+      for (const queue of ["a", "z"]) await add({ priority: 0, queue })
+    }
+    const state = createClaimState()
+    const served: (string | null)[] = []
+    for (let i = 0; i < 4; i++) {
+      await add({ priority: 1, queue: "m" })
+      const claims = await cycle(2, state)
+      expect(claims.map(claim => [claim.job.priority, claim.job.queue])).toEqual([
+        [1, "m"],
+        [0, expect.any(String)],
+      ])
+      served.push(claims[1]!.job.queue)
+    }
+    expect(served).toEqual(["a", "z", "a", "z"])
+  })
+
+  test("jobs at -32768 and at 32767 are claimed, the latter first", async () => {
+    const lowest = await add({ priority: -32768 })
+    const highest = await add({ priority: 32767, queue: "q", now: T(0.5) })
+    expect(idsOf(await cycle(1))).toEqual([highest.id])
+    expect(idsOf(await cycle(1))).toEqual([lowest.id])
+  })
+
+  test("the peek passes a priority of deferred jobs only or of jobs of another task only, and the state of a level is dropped once it has no ready job", async () => {
+    await add({ priority: 5, runAt: T(100) })
+    await add({ priority: 4, queue: "q", runAt: T(100) })
+    await add({ priority: 3, task: "u" })
+    const queued = await add({ priority: 2, queue: "q2" })
+    const plain = await add({ priority: 0 })
+    expect(await peekLevels(testSchema.conn.query, { ...W("w"), now: T(1) })).toEqual({
+      plain: 0,
+      queued: 2,
+    })
+    const state = createClaimState()
+    expect(idsOf(await cycle(1, state))).toEqual([queued.id])
+    expect([...state.keys()]).toEqual([2])
+    expect(idsOf(await cycle(1, state))).toEqual([plain.id])
+    expect([...state.keys()]).toEqual([0])
+    expect(await cycle(1, state)).toEqual([])
+    expect(state.size).toBe(0)
+  })
+
+  test("a queue starts its jobs in their order whatever their priorities, at the level of its head", async () => {
+    const head = await add({ priority: -1, queue: "q" })
+    const behind = await add({ priority: 1, queue: "q", now: T(0.5) })
+    const plain = await add({ priority: 0, now: T(0.7) })
+    expect(idsOf(await cycle(1))).toEqual([plain.id])
+    expect(idsOf(await cycle(1))).toEqual([head.id])
+    expect(idsOf(await cycle(1))).toEqual([behind.id])
+  })
+
+  test("a due job at a level that the worker cannot claim does not keep the levels below it from being claimed", async () => {
+    const producer = await testSchema.connect()
+    const setups: Record<string, () => Promise<void>> = {
+      "in a busy queue": async () => {
+        await add({ priority: 2, queue: "q" })
+        only(await cycle(1, createClaimState(), true))
+        await add({ priority: 2, queue: "q", now: T(0.5) })
+      },
+      "behind the head of its queue": async () => {
+        await add({ priority: -1, queue: "q" })
+        await add({ priority: 2, queue: "q", now: T(0.5) })
+      },
+      "locked by a producer, without a queue": async () => {
+        const { id } = await add({ priority: 2 })
+        await producer.query`begin`
+        await producer.query`select from ${schema.job} where id = ${id} for update`
+      },
+      "locked by a producer, at the head of its queue": async () => {
+        const { id } = await add({ priority: 2, queue: "q" })
+        await producer.query`begin`
+        await producer.query`select from ${schema.job} where id = ${id} for update`
+      },
+      "of another task": async () => {
+        await add({ priority: 2, task: "u" })
+      },
+    }
+    for (const [name, setup] of Object.entries(setups)) {
+      await testSchema.conn.query`delete from ${schema.job}`
+      await setup()
+      const plain = await add({ priority: 1, now: T(0.7) })
+      const queued = await add({ priority: 0, queue: "r", now: T(0.7) })
+      expect([name, idsOf(await cycle(2, createClaimState(), true))]).toEqual([
+        name,
+        [plain.id, queued.id],
+      ])
+      await producer.query`rollback`.catch(() => {})
+    }
+  })
+
+  test("a head that a producer raised after the claim snapshot starts at the level of the snapshot", async () => {
+    await add({ key: "k1", queue: "q" })
+    await add({ key: "k2", queue: "q", now: T(0.5) })
+    const worker = await testSchema.connect({ pauses: ["claim_queue"] })
+    const resume = await pauseAt(testSchema.conn, "claim_queue")
+    const claim = claimQueued(worker.query, { level: 0, ...W("w"), now: T(1) })
+    await waitForLock(testSchema.conn, worker.pid)
+    await add({ key: "k1", queue: "q", priority: 1 })
+    await resume()
+    // The claim does not recheck the priority, which only rises on a pending row, so the head is no less urgent than the level of the claim.
+    const r = await claim
+    expect(r.kind === "job" && [r.claim.job.key, r.claim.job.priority]).toEqual(["k1", 1])
+  })
+
+  test("jobs that a producer raised between the peek and their claims wait for the next cycle", async () => {
+    // Accepted behavior: a cycle claims at the levels of its peeks, and its next peek looks only below them.
+    const plain = await add({ key: "p" })
+    const queued = await add({ key: "q", queue: "q" })
+    let raised = false
+    const target: StatementExecutor = {
+      execute: async statement => {
+        const result = await testSchema.conn.execute(statement)
+        if (!raised) {
+          raised = true
+          await add({ key: "p", priority: 1, now: T(0.5) })
+          await add({ key: "q", queue: "q", priority: 1, now: T(0.5) })
+        }
+        return result
+      },
+    }
+    const options = { ...W("w"), slots: 2, now: T(1) }
+    const state = createClaimState()
+    expect(await claimCycle(testSchema.db.$queryOn(target), options, undefined, state)).toEqual([])
+    expect(idsOf(await cycle(2, state)).sort()).toEqual([plain.id, queued.id].sort())
+  })
+})
 
 describe("stress", () => {
   test("8 workers × 4 slots, 1000 jobs in 10 queues and 500 without a queue", async () => {
@@ -618,9 +862,10 @@ describe("an interrupted claim cycle", () => {
       ...W("w"),
       slots: 2,
       now: T(1),
-      proceed: () => statements < 1,
+      // The peek and the claim of the jobs without a queue.
+      proceed: () => statements < 2,
     })
-    expect([claims.map(c => c.id), statements]).toEqual([[plain.id], 1])
+    expect([claims.map(c => c.id), statements]).toEqual([[plain.id], 2])
   })
 })
 
@@ -659,7 +904,7 @@ describe("advisory locks of claimQueued", () => {
         for (const setting of plan) await c.query`select set_config(${setting}, 'off', false)`
         // An explicit transaction keeps xact locks until commit, which makes extra locks observable.
         await c.query`begin`
-        const r = await claimQueued(c.query, { worker: "w", tasks: ["t"], now: T(1) })
+        const r = await claimQueued(c.query, { level: 0, worker: "w", tasks: ["t"], now: T(1) })
         const locks = await testSchema.conn.query`
           select count(*)::int from pg_locks where pid = ${c.pid} and locktype = 'advisory'`.get(
           t.integer,

@@ -11,6 +11,8 @@ export default renderPreviewTask.implement(async ({ documentId }, { job }) => {
 })
 ```
 
+The metadata also has the `priority` of the job: pass it to the jobs that the handler enqueues for its own work, as [Priorities](../tasks/priorities#jobs-that-a-handler-enqueues) shows.
+
 Keep the implementations and the manifest in modules that only the worker imports, such as in `src/worker/`, so that the code that enqueues jobs loads the definitions of the tasks without the code of their handlers.
 
 ## When a job runs again

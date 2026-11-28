@@ -1,5 +1,5 @@
 // Worker claims identify the active jobs a worker can heartbeat and settle.
-// The claim cycle combines batches of jobs without a queue with the heads of free queues.
+// The claim cycle fills its slots level by level, from the highest priority of ready jobs that a peek finds, and combines at each level batches of jobs without a queue with the heads of free queues.
 // Every claim statement must run in its own autocommit transaction: claimQueued takes a transaction-level advisory lock of its queue, which an explicit transaction would hold until its commit.
 
 import {
@@ -7,6 +7,7 @@ import {
   columnNameOf,
   columnsOf,
   type DbSqlQueryTemplate,
+  identifier,
   param,
   type RecordOf,
   sql,
@@ -14,6 +15,7 @@ import {
   type UntypedExpression,
 } from "kern-orm"
 
+import { maxPriority } from "../../limits"
 import { toStatementLabel } from "../../sql/statement"
 
 import { schema } from "./db"
@@ -47,6 +49,7 @@ const claimedJobColumns = columnsOf(claimed, [
   "queue",
   "attempts",
   "maxAttempts",
+  "priority",
   "payload",
   "maxItems",
 ])
@@ -90,18 +93,18 @@ function claimSetSql(o: ClaimOptions, now: SqlPart): UntypedExpression {
     ${columnNameOf(claimed.failureMaxAttempts)} = (${param(t.jsonb, o.failureMaxAttempts ?? {})} ->> ${claimed.task})::int`
 }
 
-/** Claims up to `limit` ready jobs without a queue in one statement of `query`, a template of a `Db` of the worker ORM schema. */
+/** Claims up to `limit` ready jobs without a queue of priority `level` in one statement of `query`, a template of a `Db` of the worker ORM schema. */
 export async function claimPlain(
   query: DbSqlQueryTemplate,
-  o: ClaimOptions & { limit: number },
+  o: ClaimOptions & { limit: number; level: number },
 ): Promise<Claim[]> {
   const now = nowSql(o.now)
   const ready = aliasOf(job, "r")
   const rows = await query`
     with c as (
       select ${ready.id} from ${ready}
-      where ${ready.state} = 'pending' and ${ready.queue} is null and ${ready.runAt} <= ${now} and ${ready.task} = any(${param(t.array(t.text), o.tasks)})
-        and ${pauseSql("claim_plain")}
+      where ${ready.state} = 'pending' and ${ready.queue} is null and ${ready.priority} = ${param(t.smallint, o.level)} and ${ready.runAt} <= ${now}
+        and ${ready.task} = any(${param(t.array(t.text), o.tasks)}) and ${pauseSql("claim_plain")}
       order by ${ready.runAt}
       limit ${o.limit}
       for update skip locked
@@ -129,12 +132,12 @@ export type QueueClaim =
   | { kind: "job"; queue: QueueRef; claim: Claim }
 
 /**
- * Claims the head of one free queue in one statement of `query`.
+ * Claims the head of one free queue whose head has priority `level` in one statement of `query`.
  * A loose index scan finds the queue, `pg_try_advisory_xact_lock` serializes claims of it, and the head by `(run_at, id)` is locked with `SKIP LOCKED`: when another transaction holds the head, or moved it after the snapshot, the result is `busy`, and the caller skips the queue until the end of its cycle.
  */
 export async function claimQueued(
   query: DbSqlQueryTemplate,
-  o: ClaimOptions & { skip?: QueueRef[]; after?: QueueRef | null },
+  o: ClaimOptions & { level: number; skip?: QueueRef[]; after?: QueueRef | null },
 ): Promise<QueueClaim> {
   const skip = o.skip ?? []
   const now = nowSql(o.now)
@@ -164,8 +167,10 @@ export async function claimQueued(
         select c.scope, c.queue
         from qs c
         where ${pauseSql("claim_queue")}
-          and exists (select 1 from ${head} where ${head.state} = 'pending' and ${head.scope} = c.scope and ${head.queue} = c.queue
-                      and ${head.runAt} <= ${now} and ${head.task} = any(${tasks}))
+          -- A queue is as urgent as its head, the job that it starts next, whatever the priorities of the jobs behind it.
+          and (select ${head.priority} from ${head}
+               where ${head.state} = 'pending' and ${head.scope} = c.scope and ${head.queue} = c.queue and ${head.runAt} <= ${now} and ${head.task} = any(${tasks})
+               order by ${head.runAt}, ${head.id} limit 1) = ${param(t.smallint, o.level)}
           and not exists (select 1 from unnest(${param(
             t.array(t.text),
             skip.map(r => r.scope),
@@ -189,6 +194,7 @@ export async function claimQueued(
         limit 1) n
     ), locked as (
       -- Only the head is locked, without waiting; the recheck of run_at and of the queue stops a head that a producer moved into the future or into another queue after the snapshot.
+      -- It needs no recheck of the priority, which only rises on a pending row.
       select ${claimed.id} from ${claimed} join head on ${claimed.id} = head.id cross join q
       where ${claimed.state} = 'pending' and ${claimed.runAt} <= ${now} and ${claimed.scope} = q.scope and ${claimed.queue} = q.queue
       for update of j skip locked
@@ -214,23 +220,95 @@ export async function claimQueued(
   return { kind: "job", queue, claim: toClaim(row.job, row.lag_seconds!) }
 }
 
+/** Highest priorities of the ready jobs of each class under a bound, `null` for a class without one. */
+export interface PeekedLevels {
+  plain: number | null
+  queued: number | null
+}
+
+/** Bound of a peek above every priority, outside the range of `smallint`. */
+const noBound = maxPriority + 1
+
+/**
+ * Returns SQL of the highest priority below `below` of the ready jobs of the tasks `tasks` at `now` of one class, queued jobs or jobs without a queue, or NULL for none: a scalar subquery of a loose index scan over the priorities of its pending rows, which probes each one in turn and ends at the first with a ready job.
+ * The recursion goes on only from a priority without a ready job, so at most one row is ready, and the result depends neither on the order of the rows of a recursive query nor on a `limit` over them.
+ * The probe orders by `run_at` under the equality of the priority, which matches the index: without the order, or as `exists`, the planner chose a sequential scan of the table for the table with statistics, which reads every row for a priority that has only deferred jobs.
+ */
+function topLevelSql(queued: boolean, below: SqlPart, now: SqlPart, tasks: SqlPart) {
+  // The rows that the probe of a level reads, and those that give the next level below.
+  const probed = aliasOf(job, "r")
+  const nextLevel = aliasOf(job, "j")
+  const isPendingOfClass = (row: typeof probed) =>
+    sql`${row.state} = 'pending' and ${row.queue} is ${queued ? sql`not null` : sql`null`}`
+  const ready = (level: SqlPart) =>
+    sql`coalesce((select true from ${probed}
+                  where ${isPendingOfClass(probed)} and ${probed.priority} = ${level} and ${probed.runAt} <= ${now} and ${probed.task} = any(${tasks})
+                  order by ${probed.runAt} limit 1), false)`
+  return sql`(with recursive levels(priority, ready) as (
+      (select p.priority, ${ready(identifier("p", "priority"))}
+       from (select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClass(nextLevel)} and ${nextLevel.priority} < ${below}
+             order by ${nextLevel.priority} desc limit 1) p)
+      union all
+      select n.priority, ${ready(identifier("n", "priority"))}
+      from levels l, lateral (
+        select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClass(nextLevel)} and ${nextLevel.priority} < l.priority
+        order by ${nextLevel.priority} desc limit 1) n
+      where not l.ready
+    )
+    select priority from levels where ready)`
+}
+
+/**
+ * Returns the highest priority below `below` of the ready jobs of the tasks of the worker of each class, jobs without a queue and queued jobs, in one statement of `query`.
+ * It counts due jobs, not the jobs that the worker can claim: a ready job behind the head of its queue, in a busy queue, or locked by a producer counts.
+ * Its cost grows with the priorities of pending jobs that it passes above the first one with a ready job, not with their deferred jobs; the probe of a priority reads its ready jobs of other tasks before one of the worker.
+ */
+export async function peekLevels(
+  query: DbSqlQueryTemplate,
+  o: Pick<ClaimOptions, "tasks" | "now"> & { below?: number },
+): Promise<PeekedLevels> {
+  const now = nowSql(o.now)
+  const tasks = param(t.array(t.text), o.tasks)
+  // The bound is always a value rather than an optional condition, so that it stays an index condition under a generic plan; `int`, since the bound above every priority is outside `smallint`.
+  const below = param(t.integer, o.below ?? noBound)
+  return await query`
+    select ${topLevelSql(false, below, now, tasks)} as plain, ${topLevelSql(true, below, now, tasks)} as queued
+    where ${pauseSql("claim_peek")}`
+    .comment(toStatementLabel("claim:peek"))
+    .select({ plain: t.smallint.nullable(), queued: t.smallint.nullable() })
+    .take()
+}
+
 /** Counters of claim cycles. */
 export interface ClaimCycleStats {
   uniqueViolations: number
   busy: number
 }
 
-/** Claim state of a worker that persists across cycles. */
-export interface ClaimState {
-  /** Which class gets the larger half of the slots in the next cycle. */
+/** Claim state of one priority level of a worker that persists across cycles. */
+interface LevelState {
+  /** Which class gets the larger half of the slots at the next fill of the level. */
   plainFirst: boolean
-  /** Last queue served or skipped; the next queue search starts after it. */
+  /** Last queue of the level served or skipped; the next queue search of the level starts after it. */
   cursor: QueueRef | null
 }
 
+/**
+ * Claim state of a worker that persists across cycles, per priority level: a cursor and a split shared by all levels would let the fills of one level decide the order of another, so that the queues before the cursor of a higher level or one class of a level that gets one slot starve.
+ * It keeps only the levels that had ready jobs at their last visit by a peek.
+ */
+export type ClaimState = Map<number, LevelState>
+
 /** Creates the initial claim state of a worker. */
 export function createClaimState(): ClaimState {
-  return { plainFirst: true, cursor: null }
+  return new Map()
+}
+
+/** Drops the states of the levels in `(above, below)`, which a peek under `below` found without ready jobs; `above` is `null` when it found none at all. */
+function dropPassedLevels(state: ClaimState, below: number, above: number | null): void {
+  for (const level of state.keys()) {
+    if (level < below && (above === null || level > above)) state.delete(level)
+  }
 }
 
 /** Options of a claim cycle. */
@@ -242,15 +320,16 @@ export interface ClaimCycleOptions extends ClaimOptions {
    */
   onClaim?: (claim: Claim) => void
   /**
-   * Checked before each claim statement after the first; the cycle ends when it returns false, such as when the worker can no longer keep new leases or stops.
+   * Checked before each statement after the first; the cycle ends when it returns false, such as when the worker can no longer keep new leases or stops.
    */
   proceed?: () => boolean
 }
 
 /**
  * Runs a claim cycle of a worker by statements of `query`.
- * Slots are split between jobs without a queue and queued jobs, with the larger half alternating between cycles; a class that has no ready jobs leaves its share to the other.
- * Queues are visited round-robin from the cursor of the worker.
+ * It fills the slots level by level: a peek finds the highest priority of ready jobs of either class under the level of the previous step, and the cycle claims at that level, until the slots are full or no level is left.
+ * At each level, slots are split between jobs without a queue and queued jobs, with the larger half alternating between the fills of the level; a class that has no ready jobs at the level leaves its share to the other.
+ * Queues are visited round-robin from the cursor of the worker at the level, and a busy queue is skipped until the end of the cycle.
  * A `23505` on the active-queue index, from a stale snapshot, is retried at most `maxRetries` times per cycle.
  */
 export async function claimCycle(
@@ -268,21 +347,95 @@ export async function claimCycle(
   }
   let statements = 0
   const proceed = () => statements++ === 0 || (o.proceed?.() ?? true)
-  const plainShare = state.plainFirst ? Math.ceil(o.slots / 2) : Math.floor(o.slots / 2)
-  state.plainFirst = !state.plainFirst
-  if (plainShare > 0 && proceed()) take(await claimPlain(query, { ...o, limit: plainShare }))
-  const plainExhausted = result.length < plainShare
   const skip: QueueRef[] = []
-  let retries = 0
+  const retries = { count: 0 }
+  // A job that becomes ready above a level that the cycle has left waits for the next cycle.
+  let below = noBound
+  while (result.length < o.slots && proceed()) {
+    const top = await peekLevels(query, { ...o, below })
+    const level = Math.max(top.plain ?? -Infinity, top.queued ?? -Infinity)
+    if (level === -Infinity) {
+      dropPassedLevels(state, below, null)
+      break
+    }
+    dropPassedLevels(state, below, level)
+    let levelState = state.get(level)
+    if (!levelState) {
+      levelState = { plainFirst: true, cursor: null }
+      state.set(level, levelState)
+    }
+    const filled = await fillLevel(query, o, {
+      level,
+      plain: top.plain === level,
+      queued: top.queued === level,
+      slots: o.slots - result.length,
+      state: levelState,
+      skip,
+      retries,
+      stats,
+      proceed,
+      take,
+    })
+    if (!filled) break
+    below = level
+  }
+  return result
+}
+
+/** Fill of the slots of a cycle at one level. */
+interface LevelFill {
+  level: number
+  /** Whether each class has ready jobs at the level by the peek; a class without them takes no statement. */
+  plain: boolean
+  queued: boolean
+  /** Free slots of the cycle. */
+  slots: number
+  state: LevelState
+  /** Busy queues that the cycle skips, shared by its levels. */
+  skip: QueueRef[]
+  /** Retries of a `23505` in the cycle, shared by its levels. */
+  retries: { count: number }
+  stats: ClaimCycleStats
+  proceed: () => boolean
+  take: (claims: Claim[]) => void
+}
+
+/**
+ * Claims up to `f.slots` jobs at one level, as `claimCycle` describes, and resolves to `false` when the cycle must end because `proceed` returned false.
+ */
+async function fillLevel(
+  query: DbSqlQueryTemplate,
+  o: ClaimCycleOptions,
+  f: LevelFill,
+): Promise<boolean> {
+  const { level, state } = f
+  let claimed = 0
+  const take = (claims: Claim[]) => {
+    claimed += claims.length
+    f.take(claims)
+  }
+  const plainShare = !f.plain
+    ? 0
+    : !f.queued
+      ? f.slots
+      : state.plainFirst
+        ? Math.ceil(f.slots / 2)
+        : Math.floor(f.slots / 2)
+  state.plainFirst = !state.plainFirst
+  if (plainShare > 0) {
+    if (!f.proceed()) return false
+    take(await claimPlain(query, { ...o, level, limit: plainShare }))
+  }
+  const plainExhausted = claimed < plainShare
   let wrapped = false
-  while (result.length < o.slots) {
-    if (!proceed()) return result
+  while (f.queued && claimed < f.slots) {
+    if (!f.proceed()) return false
     let r: QueueClaim
     try {
-      r = await claimQueued(query, { ...o, skip, after: state.cursor })
+      r = await claimQueued(query, { ...o, level, skip: f.skip, after: state.cursor })
     } catch (e) {
-      if (isUniqueViolation(e, "job_active_queue_idx") && retries++ < (o.maxRetries ?? 3)) {
-        stats.uniqueViolations++
+      if (isUniqueViolation(e, "job_active_queue_idx") && f.retries.count++ < (o.maxRetries ?? 3)) {
+        f.stats.uniqueViolations++
         continue
       }
       throw e
@@ -295,14 +448,15 @@ export async function claimCycle(
     }
     state.cursor = r.queue
     if (r.kind === "busy") {
-      stats.busy++
-      skip.push(r.queue)
+      f.stats.busy++
+      f.skip.push(r.queue)
       continue
     }
     take([r.claim])
   }
-  if (result.length < o.slots && !plainExhausted && proceed()) {
-    take(await claimPlain(query, { ...o, limit: o.slots - result.length }))
+  if (f.plain && claimed < f.slots && !plainExhausted) {
+    if (!f.proceed()) return false
+    take(await claimPlain(query, { ...o, level, limit: f.slots - claimed }))
   }
-  return result
+  return true
 }

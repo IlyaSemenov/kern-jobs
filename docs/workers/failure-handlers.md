@@ -56,7 +56,7 @@ Its second argument is the [context](./handlers) of a handler, whose `job` is th
 ## The failure job
 
 The failure job has the name of your task with `:failure` after it, such as `orders.charge:failure`: the [summary of the jobs](../operations/monitoring#watch-the-backlog), [`runHandler`](./handlers#wrap-every-handler), and [`onError`](../operations/monitoring#report-errors) show it by this name.
-It has the scope of the failed job, which `onFailure` of a [scoped](../tasks/scopes) task gets as `job.scope` of its context, and no key or queue, so it does not wait for the other jobs of the key or the queue of the failed job.
+It has the scope of the failed job, which `onFailure` of a [scoped](../tasks/scopes) task gets as `job.scope` of its context, the [priority](../tasks/priorities) of the failed job, and no key or queue, so it does not wait for the other jobs of the key or the queue of the failed job.
 
 By default it has 25 attempts with the default [backoff](./retries#backoff), which last about 14 hours.
 To outlast a longer outage of a service that `onFailure` needs, give it as an object of the handler with `maxAttempts`, `backoff`, or both:

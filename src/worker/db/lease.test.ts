@@ -36,16 +36,22 @@ afterEach(async () => {
 
 const W = (worker = "dead") => ({ worker, tasks: ["t"], defaultLease: 10 })
 
-/** A is active under a dead worker with an expired lease at T(11); B is pending with the same key. */
-async function expiredWithPending(o: { maxAttempts?: number; withPending?: boolean } = {}) {
+/** A of priority `o.priority`, 0 by default, is active under a dead worker with an expired lease at T(11); B is pending with the same key and priority 0. */
+async function expiredWithPending(
+  o: { maxAttempts?: number; withPending?: boolean; priority?: number } = {},
+) {
+  const priority = o.priority ?? 0
   await enqueue(testSchema.conn, testSchema.table, {
     task: "t",
     key: "k",
     payload: "a",
     maxAttempts: o.maxAttempts ?? 5,
+    priority,
     now: T(0),
   })
-  const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+  const a = only(
+    await claimPlain(testSchema.conn.query, { level: priority, ...W(), limit: 1, now: T(0) }),
+  )
   const b =
     o.withPending === false
       ? null
@@ -60,15 +66,15 @@ async function expiredWithPending(o: { maxAttempts?: number; withPending?: boole
 }
 
 describe("reaper with an existing pending job", () => {
-  test("A below max attempts → A pending without key, B unchanged, no active rows", async () => {
-    const { a, b } = await expiredWithPending()
+  test("A below max attempts → A pending without key with its priority, B unchanged, no active rows", async () => {
+    const { a, b } = await expiredWithPending({ priority: 2 })
     expect(await reap(testSchema.conn.query, { now: T(11) })).toEqual([
       { id: a.id, state: "pending", detached: true },
     ])
     const rows = await jobs(testSchema.conn.query)
-    expect(rows.map(r => [r.id, r.state, r.key, r.attempts])).toEqual([
-      [a.id, "pending", null, 1],
-      [b!.id, "pending", "k", 0],
+    expect(rows.map(r => [r.id, r.state, r.key, r.attempts, r.priority])).toEqual([
+      [a.id, "pending", null, 1, 2],
+      [b!.id, "pending", "k", 0, 0],
     ])
     expect(secondsOf(rows[1]!.runAt)).toBe(20)
   })
@@ -101,7 +107,7 @@ describe("reaper with an existing pending job", () => {
   test("expired jobs of one key in two scopes and a pending job in one of them: each scope keeps its own key", async () => {
     const claim = async (scope: string, now: Date) => {
       await enqueue(testSchema.conn, testSchema.table, { task: "t", scope, key: "k", now })
-      return only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now }))
+      return only(await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now }))
     }
     const a = await claim("a", T(0))
     const c = await claim("b", T(1))
@@ -166,7 +172,7 @@ describe("reaper with an existing pending job", () => {
       key: "independent",
       now: T(0),
     })
-    await claimPlain(testSchema.conn.query, { ...W(), limit: 2, now: T(0) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 2, now: T(0) })
     const producer = await testSchema.connect()
     await producer.query`begin`
     await enqueue(producer, testSchema.table, { task: "t", key: "blocked", now: T(5) })
@@ -193,7 +199,9 @@ describe("reaper with an existing pending job", () => {
 
   test("uncommitted insert of key A that commits after the timeout: the next round detaches A", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "blocked", now: T(0) })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+    const a = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) }),
+    )
     const producer = await testSchema.connect()
     await producer.query`begin`
     await enqueue(producer, testSchema.table, { task: "t", key: "blocked", now: T(5) })
@@ -212,7 +220,7 @@ describe("reaper with an existing pending job", () => {
       now: T(0),
     })
     const c = await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
-    await claimPlain(testSchema.conn.query, { ...W(), limit: 2, now: T(0) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 2, now: T(0) })
     const producer = await testSchema.connect()
     await producer.query`begin`
     await enqueue(producer, testSchema.table, { task: "t", key: "blocked", now: T(5) })
@@ -239,14 +247,18 @@ describe("reaper with an existing pending job", () => {
       payload: "a",
       now: T(0),
     })
-    const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+    const a = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) }),
+    )
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
       key: "k",
       payload: "b",
       now: T(1),
     })
-    const b = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(1) }))
+    const b = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(1) }),
+    )
     const stats = { uniqueViolations: 0 }
     const reaped = await reap(testSchema.conn.query, { now: T(20) }, stats)
     expect(reaped.sort((x, y) => Number(x.id) - Number(y.id))).toEqual([
@@ -258,9 +270,9 @@ describe("reaper with an existing pending job", () => {
 
   test("a reaper statement that does not rank the rows of a key fails on the same case on every retry", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
-    await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(1) })
-    await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(1) })
+    await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(1) })
     const now = param(t.timestamptz, T(20))
     const reapUnranked = () => testSchema.conn.query`
       update ${schema.job} j set
@@ -317,7 +329,9 @@ describe("reaper with batches", () => {
 
   test("returns an expired batch to pending sealed with its id, payload, and key, beside its successor", async () => {
     await append([1], T(0))
-    const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+    const a = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) }),
+    )
     const [b] = await append([2, 3], T(1))
     const stats = { uniqueViolations: 0 }
     expect(await reap(testSchema.conn.query, { now: T(11) }, stats)).toEqual([
@@ -341,9 +355,13 @@ describe("reaper with batches", () => {
 
   test("returns two expired batches of one key without detaching either", async () => {
     await append([1], T(0))
-    const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+    const a = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) }),
+    )
     await append([2], T(1))
-    const b = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(1) }))
+    const b = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(1) }),
+    )
     await append([3], T(2))
     const reaped = await reap(testSchema.conn.query, { now: T(20) })
     expect(reaped.sort((x, y) => Number(x.id) - Number(y.id))).toEqual([
@@ -359,7 +377,9 @@ describe("reaper with batches", () => {
 
   test("fails an expired batch on its last attempt with its payload", async () => {
     await append([1], T(0), 1)
-    const a = only(await claimPlain(testSchema.conn.query, { ...W(), limit: 1, now: T(0) }))
+    const a = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W(), limit: 1, now: T(0) }),
+    )
     await append([2], T(1))
     expect(await reap(testSchema.conn.query, { now: T(11) })).toEqual([
       { id: a.id, state: "failed", detached: false },
@@ -372,19 +392,21 @@ describe("reaper with batches", () => {
 })
 
 describe("returning the active jobs of a worker", () => {
-  test("returns the active jobs of the worker before their leases expire, and leaves those of another worker", async () => {
-    const { a } = await expiredWithPending({ withPending: false })
+  test("returns the active jobs of the worker before their leases expire with their priorities, and leaves those of another worker", async () => {
+    const { a } = await expiredWithPending({ withPending: false, priority: -3 })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     const other = only(
-      await claimPlain(testSchema.conn.query, { ...W("live"), limit: 1, now: T(0) }),
+      await claimPlain(testSchema.conn.query, { level: 0, ...W("live"), limit: 1, now: T(0) }),
     )
     expect(await reap(testSchema.conn.query, { worker: "dead", now: T(1) })).toEqual([
       { id: a.id, state: "pending", detached: false },
     ])
     const rows = await jobs(testSchema.conn.query)
-    expect(rows.map(r => [r.id, r.state, r.key, r.attempts, r.lockedBy, r.lastError])).toEqual([
-      [a.id, "pending", "k", 1, null, "worker restarted"],
-      [other.id, "active", null, 1, "live", null],
+    expect(
+      rows.map(r => [r.id, r.state, r.key, r.attempts, r.priority, r.lockedBy, r.lastError]),
+    ).toEqual([
+      [a.id, "pending", "k", 1, -3, null, "worker restarted"],
+      [other.id, "active", null, 1, 0, "live", null],
     ])
     expect(secondsOf(rows[0]!.runAt)).toBe(1)
   })
@@ -415,6 +437,7 @@ describe("heartbeat", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     const a = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         ...W(),
         defaultLease: 100,
         limit: 1,
@@ -428,7 +451,12 @@ describe("heartbeat", () => {
   test("each claim gets its own lease", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
-    const [a, b] = await claimPlain(testSchema.conn.query, { ...W(), limit: 2, now: T(0) })
+    const [a, b] = await claimPlain(testSchema.conn.query, {
+      level: 0,
+      ...W(),
+      limit: 2,
+      now: T(0),
+    })
     await heartbeat(testSchema.conn.query, {
       claims: [
         { ...a!, lease: 30 },
@@ -446,6 +474,7 @@ describe("heartbeat", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     const a = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         ...W(),
         defaultLease: longest,
         limit: 1,
@@ -472,7 +501,7 @@ describe("fencing", () => {
     const { a } = await expiredWithPending({ withPending: false })
     await reap(testSchema.conn.query, { now: T(11) })
     const again = only(
-      await claimPlain(testSchema.conn.query, { ...W("live"), limit: 1, now: T(11) }),
+      await claimPlain(testSchema.conn.query, { level: 0, ...W("live"), limit: 1, now: T(11) }),
     )
     expect(
       await heartbeat(testSchema.conn.query, { claims: [{ ...a, lease: 10 }], now: T(12) }),
@@ -486,7 +515,9 @@ describe("fencing", () => {
 
   test("ABA: same worker reclaims after reap and resetAttempts; (id, worker, attempts) would match, claim_id does not", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
-    const first = only(await claimPlain(testSchema.conn.query, { ...W("w1"), limit: 1, now: T(0) }))
+    const first = only(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W("w1"), limit: 1, now: T(0) }),
+    )
     await reap(testSchema.conn.query, { now: T(11) })
     await enqueue(testSchema.conn, testSchema.table, {
       task: "t",
@@ -495,7 +526,7 @@ describe("fencing", () => {
       now: T(11),
     })
     const second = only(
-      await claimPlain(testSchema.conn.query, { ...W("w1"), limit: 1, now: T(11) }),
+      await claimPlain(testSchema.conn.query, { level: 0, ...W("w1"), limit: 1, now: T(11) }),
     )
     expect([
       second.id,
@@ -550,7 +581,12 @@ describe("fencing", () => {
       now: T(0),
     })
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
-    const claims = await claimPlain(testSchema.conn.query, { ...W("w"), limit: 2, now: T(0) })
+    const claims = await claimPlain(testSchema.conn.query, {
+      level: 0,
+      ...W("w"),
+      limit: 2,
+      now: T(0),
+    })
     const a = claims.find(x => x.id === keyed.id)
     const c = claims.find(x => x.id !== keyed.id)
     await enqueue(testSchema.conn, testSchema.table, {
@@ -588,6 +624,7 @@ describe("reaper progress", () => {
       await enqueue(testSchema.conn, testSchema.table, { task: "t", key: `k${i}`, now: T(0) })
     await enqueue(testSchema.conn, testSchema.table, { task: "hot", key: "h", now: T(0) })
     await claimPlain(testSchema.conn.query, {
+      level: 0,
       worker: "dead",
       tasks: ["t", "hot"],
       limit: 100,
@@ -610,6 +647,7 @@ describe("reaper progress", () => {
         pause: {
           beforeAttempt: () =>
             claimPlain(producer.query, {
+              level: 0,
               worker: "live",
               tasks: ["hot"],
               limit: 10,
@@ -653,6 +691,7 @@ describe("ownership after lease expiry and before reclaim", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     const a = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "w",
         tasks: ["t"],
         limit: 1,
@@ -670,6 +709,7 @@ describe("ownership after lease expiry and before reclaim", () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })
     const a = only(
       await claimPlain(testSchema.conn.query, {
+        level: 0,
         worker: "w",
         tasks: ["t"],
         limit: 1,
