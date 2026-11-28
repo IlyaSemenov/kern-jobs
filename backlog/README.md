@@ -5,6 +5,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 
 ## Next
 
+- [Priority](priority.md): claiming ready jobs by priority, so that a burst of background jobs does not delay urgent ones; designed, ready to implement.
 - [Worker events](worker-events.md): public events of the worker beside `onError`.
 - [Testing helpers](testing-helpers.md): reading and running the pending jobs of a test in its transaction.
 - [Administration](administration.md): check a key, and act on many jobs at once.
@@ -31,7 +32,6 @@ Within Next and Later, items run roughly from the most important; the order is a
 
 Ideas that wait for an application that needs them, or that are not planned.
 
-- [Priority](priority.md): claiming ready jobs by priority.
 - [Rate limits](rate-limits.md): a limit of starts per period.
 - [Group concurrency and batches](group-concurrency-and-batches.md): several active jobs per scope or queue, and batch handlers.
 - [Job dependencies and workflows](job-dependencies-and-workflows.md): jobs that wait for other jobs.
