@@ -1,5 +1,12 @@
 # kern-jobs
 
+## 0.8.0
+
+### Minor Changes
+
+- e96defd: Tasks and enqueues take a `priority` option, and a worker starts due jobs of a higher priority first.
+- 0e5a184: A view `job_priority_summary` gives the number of due and running jobs of each priority and the age of the oldest due job.
+
 ## 0.7.0
 
 ### Minor Changes
