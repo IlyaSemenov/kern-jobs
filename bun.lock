@@ -5,8 +5,8 @@
     "": {
       "name": "kern-jobs",
       "dependencies": {
-        "kern-migrations": "^0.10.1",
-        "kern-orm": "^0.33.0",
+        "kern-migrations": "^0.11.0",
+        "kern-orm": "^0.35.0",
       },
       "devDependencies": {
         "@arethetypeswrong/core": "^0.18.5",
@@ -691,11 +691,11 @@
 
     "jsonc-parser": ["jsonc-parser@3.3.1", "", {}, "sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ=="],
 
-    "kern-db": ["kern-db@0.18.0", "", { "peerDependencies": { "@types/bun": "^1.4.4", "@types/pg": "^8.0.0", "pg": "^8.23.1", "postgres": "^4.0.0" }, "optionalPeers": ["@types/bun", "@types/pg", "pg", "postgres"] }, "sha512-CF5FQNRI/2ERR9U+9Sy8dPIW0tw3uVN/Je11v/Tz3vjVQpXdeFbny5koq4UuGVBKsq83WJqhhL56W8EsVxBzSw=="],
+    "kern-db": ["kern-db@0.19.0", "", { "peerDependencies": { "@types/bun": "^1.4.4", "@types/pg": "^8.0.0", "pg": "^8.23.1", "postgres": "^4.0.0" }, "optionalPeers": ["@types/bun", "@types/pg", "pg", "postgres"] }, "sha512-aU3AdI7eBHsekTjeZpYPQDqB0/dUiW+rYk7omMKsAZhJPcx3ZVTZRl55z9GCcZgXlNmtZutHarkCfhpVdl3SpA=="],
 
-    "kern-migrations": ["kern-migrations@0.10.1", "", { "peerDependencies": { "kern-db": "^0.18.0" } }, "sha512-58o2x1BLivtSwYBwlSfrUx721fugCrDOVt3YM1gNQKFBjTO/qgrOgqea3JJEh570pPXKODqVOoV/kB0bMzRESA=="],
+    "kern-migrations": ["kern-migrations@0.11.0", "", { "peerDependencies": { "kern-db": "^0.19.0" } }, "sha512-yOUf9n+Ng1iF87tIdKp/f12vY602wcUjsJNZFJv2KolHoRXuAvarZ0qj0X+F7v1ytpTeMezspA2xaOveD9EWPQ=="],
 
-    "kern-orm": ["kern-orm@0.33.0", "", { "dependencies": { "kern-db": "^0.18.0" } }, "sha512-oNiQ3tDpAReV2ShLNjAQB9h9s5mt6MKiU3t9TYlAigVx+WPMrIuaoe6M8Kj/RPTUqO43eZbcqplvfV2yki5bgg=="],
+    "kern-orm": ["kern-orm@0.35.0", "", { "dependencies": { "kern-db": "^0.19.0" } }, "sha512-tGfmaINYTIr/KV+HGZx1L2vLDYVOvz+K6okXjuwppISaDJAhbUb4dlrqG4Eprvir6aGok8zoczbrD9Ng3g22GQ=="],
 
     "keyv": ["keyv@5.6.0", "", { "dependencies": { "@keyv/serialize": "^1.1.1" } }, "sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw=="],
 

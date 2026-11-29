@@ -1,20 +1,20 @@
 // The SQL function `retry`, which returns a failed job to pending from SQL by the statement of `retryFailedJob` of `producer/administration.ts`.
 // Its body is a SQL-standard body, which PostgreSQL parses at its creation and binds to the table of the search path of the migration, as the body of `enqueue` is, so a call depends neither on the search path of its session nor on the name of the schema.
 
-import { createFunction, defineMigration } from "kern-migrations"
-
-/** Parameters of the function `retry`, which a later migration that replaces it names. */
-export const retryParameters = {
-  id: "bigint",
-  retried: { mode: "out", type: "boolean" },
-  pending_id: { mode: "out", type: "bigint" },
-} as const
+import { createFunction, defineFunction, defineMigration } from "kern-migrations"
 
 /**
  * Definition of the function `retry`: a copy of the statement of `retryFailedJob` at this migration, without a scope and with the time of the statement, whose test compares the two; it returns no row when no failed job has the id.
  * The argument is qualified by the name of the function, since the column `id` would take its place.
  */
-export const retryDefinition = `returns setof record language sql
+export const retry = defineFunction(
+  "retry",
+  {
+    id: "bigint",
+    retried: { mode: "out", type: "boolean" },
+    pending_id: { mode: "out", type: "bigint" },
+  },
+  `returns setof record language sql
 begin atomic
   with f as (
     select j.id, j.scope, j.task, j.key from job j
@@ -32,6 +32,7 @@ begin atomic
     returning j.id
   )
   select exists (select from u), (select c.id from c) from f;
-end`
+end`,
+)
 
-export default defineMigration([createFunction("retry", retryParameters, retryDefinition)])
+export default defineMigration(createFunction(retry))

@@ -1,16 +1,28 @@
 // Settlement of a claimed job: complete, fail with retry, merge, or a final failure, and requeue of a job whose attempt is given back; a fail or requeue of a batch job can keep only some of its items.
 
-import { param, sql, type SqlFragment, type StatementExecutor } from "kern-orm/db"
+import {
+  aliasOf,
+  columnNameOf,
+  param,
+  rowsOf,
+  sql,
+  type StatementExecutor,
+  type UntypedExpression,
+} from "kern-orm"
 
 import { toStatementLabel } from "../../sql/statement"
 import type { FailureReason } from "../../task/failure"
 
 import type { ClaimRef } from "./claim"
-import { schema, type WorkerDb } from "./db"
-import { insertFailureJobsSql } from "./failure"
+import type { WorkerDb } from "./db"
+import { failedJobRows, insertFailureJobsSql } from "./failure"
 import { nowSql } from "./sql"
+import { job } from "./tables/job"
 import * as t from "./types"
 import { isUniqueViolation } from "./violation"
+
+/** Job table under the alias `j` of the row that a fail or requeue updates. */
+const returned = aliasOf(job, "j")
 
 /** Completes a job by deleting its active row; `false` means the claim was lost. */
 export async function complete(db: WorkerDb, c: ClaimRef): Promise<boolean> {
@@ -140,29 +152,36 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
   // A terminal outcome is always recorded as failed and never merged away; failed rows are outside key uniqueness.
   // The failure job is inserted by the statement that fails the job, so both commit or roll back together, and only a claim that commits its own transition from active inserts one.
   if (o.reason === "terminal-error" || (!o.refund && a.attempts >= a.maxAttempts)) {
+    const failed = rowsOf(failedJobRows, "failed")
     await db.$query`
-      with s as (
-        update ${schema.job} set state = 'failed', claim_id = null, locked_by = null, lease_until = null, last_error = ${o.error},
-          failed_at = ${now}, payload = ${payload}
-        where id = ${c.id}
-        returning *, ${c.claimId}::bigint as failed_claim_id
+      with ${failed} as (
+        update ${returned} set ${columnNameOf(returned.state)} = 'failed', ${columnNameOf(returned.claimId)} = null,
+          ${columnNameOf(returned.lockedBy)} = null, ${columnNameOf(returned.leaseUntil)} = null,
+          ${columnNameOf(returned.lastError)} = ${o.error}, ${columnNameOf(returned.failedAt)} = ${now},
+          ${columnNameOf(returned.payload)} = ${payload}
+        where ${returned.id} = ${c.id}
+        returning *, ${c.claimId}::bigint as ${columnNameOf(failed.failedClaimId)}
       ), i as (
-        ${insertFailureJobsSql(sql`s`, o.reason ?? "handler-error")}
+        ${insertFailureJobsSql(failed, o.reason ?? "handler-error")}
       )
-      select from s`.comment(toStatementLabel("settle:fail"))
+      select from ${failed}`.comment(toStatementLabel("settle:fail"))
     return "failed"
   }
   // A null error keeps the error of the latest failure, since a requeue records none.
   const backoff = param(t.doublePrecision, o.backoff)
   const toPending = (detach = false) =>
     db.$query`
-      update ${schema.job} set state = 'pending', attempts = attempts - ${o.refund ? 1 : 0},
-        key = case when ${param(t.boolean, detach)} then null else key end,
-        run_at = n.t + make_interval(secs => ${backoff}), not_before = n.t + make_interval(secs => ${backoff}),
-        window_started_at = n.t, claim_id = null, locked_by = null, lease_until = null,
-        last_error = coalesce(${param(t.text.nullable(), o.error)}, last_error), payload = ${payload}
+      update ${returned} set ${columnNameOf(returned.state)} = 'pending',
+        ${columnNameOf(returned.attempts)} = ${returned.attempts} - ${o.refund ? 1 : 0},
+        ${columnNameOf(returned.key)} = case when ${param(t.boolean, detach)} then null else ${returned.key} end,
+        ${columnNameOf(returned.runAt)} = n.t + make_interval(secs => ${backoff}),
+        ${columnNameOf(returned.notBefore)} = n.t + make_interval(secs => ${backoff}),
+        ${columnNameOf(returned.windowStartedAt)} = n.t, ${columnNameOf(returned.claimId)} = null,
+        ${columnNameOf(returned.lockedBy)} = null, ${columnNameOf(returned.leaseUntil)} = null,
+        ${columnNameOf(returned.lastError)} = coalesce(${param(t.text.nullable(), o.error)}, ${returned.lastError}),
+        ${columnNameOf(returned.payload)} = ${payload}
       from (select ${now} as t) n
-      where id = ${c.id}`.comment(toStatementLabel("settle:to-pending"))
+      where ${returned.id} = ${c.id}`.comment(toStatementLabel("settle:to-pending"))
   // A batch job carries its own items, which no other job of its key has, so it never merges, and its sealed row never conflicts.
   if (a.key === null || a.maxItems !== null) {
     await toPending()
@@ -198,11 +217,11 @@ async function returnOnce(db: WorkerDb, c: ClaimRef, o: ReturnOptions): Promise<
 }
 
 /**
- * Returns SQL of the payload of the row of a settlement: the items of its array at `items`, in their order, or the payload as it is without `items`.
+ * Returns SQL of the payload of the row `j` of a settlement: the items of its array at `items`, in their order, or the payload as it is without `items`.
  * The worker checks each index against the payload that it claimed, which is still the payload of the row: a claimed batch is sealed, and only the settlement of its claim changes it.
  */
-function toKeptPayloadSql(items: number[] | undefined): SqlFragment {
-  if (!items) return sql`payload`
-  return sql`(select jsonb_agg(e order by i) from jsonb_array_elements(payload) with ordinality x(e, i)
+function toKeptPayloadSql(items: number[] | undefined): UntypedExpression {
+  if (!items) return sql`${returned.payload}`
+  return sql`(select jsonb_agg(e order by i) from jsonb_array_elements(${returned.payload}) with ordinality x(e, i)
     where i - 1 = any(${param(t.array(t.integer), items)}))`
 }

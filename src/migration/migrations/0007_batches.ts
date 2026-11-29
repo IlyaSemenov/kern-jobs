@@ -5,49 +5,24 @@ import {
   alterTable,
   createFunction,
   createIndex,
+  defineFunction,
   defineMigration,
   dropFunction,
   dropIndex,
   replaceFunction,
 } from "kern-migrations"
 
-import { enqueueDefinition, enqueueParameters } from "./0005_enqueue_function"
-import { retryDefinition, retryParameters } from "./0006_retry_function"
+import { enqueue as previousEnqueue } from "./0005_enqueue_function"
+import { retry as previousRetry } from "./0006_retry_function"
 
-export default defineMigration([
-  // The body of enqueue depends on every column of the table through its ON CONFLICT, so it is dropped before the columns are added, and a rollback creates it after they are dropped.
-  dropFunction("enqueue", enqueueParameters, enqueueDefinition),
-  // The capacity of a batch job, null for a job that is not a batch, and whether a batch job takes no more items.
-  // NOT VALID skips the scan of the existing rows, which all pass, since their max_items is null and their sealed false; every later write is checked.
-  alterTable("job", {
-    addColumns: { max_items: "int", sealed: "boolean not null default false" },
-    addConstraints: {
-      job_max_items_check: "check (max_items >= 1) not valid",
-      job_sealed_check: "check (not sealed or max_items is not null) not valid",
-    },
-  }),
-  // A sealed batch job keeps its key but takes no more input, so several of a key may wait beside the job that does.
-  dropIndex("job", ["scope", "task", "key"], {
-    name: "job_pending_key_idx",
-    unique: true,
-    where: "state = 'pending' and key is not null",
-  }),
-  createIndex("job", ["scope", "task", "key"], {
-    name: "job_open_key_idx",
-    unique: true,
-    where: "state = 'pending' and key is not null and not sealed",
-  }),
-  // Finds the sealed batch jobs of a key, which the unique index leaves out, for a delete of the pending jobs of a key.
-  createIndex("job", ["scope", "task", "key"], {
-    name: "job_sealed_key_idx",
-    where: "state = 'pending' and sealed",
-  }),
-  // Raises when an enqueue would merge into a pending job of another kind: items into a job that is not a batch, or a job that is not a batch into a batch; returns the capacity of the pending job otherwise.
-  // It names no object of the schema, as check_enqueue does.
-  createFunction(
-    "check_merge",
-    { task: "text", key: "text", pending_max_items: "int", max_items: "int" },
-    `returns int language plpgsql set search_path = pg_catalog, pg_temp as $$
+/**
+ * Definition of the function `check_merge`, which raises when an enqueue would merge into a pending job of another kind: items into a job that is not a batch, or a job that is not a batch into a batch; it returns the capacity of the pending job otherwise.
+ * It names no object of the schema, as check_enqueue does.
+ */
+export const checkMerge = defineFunction(
+  "check_merge",
+  { task: "text", key: "text", pending_max_items: "int", max_items: "int" },
+  `returns int language plpgsql set search_path = pg_catalog, pg_temp as $$
 begin
   if pending_max_items is null and max_items is not null then
     raise exception 'The pending job of key % of task % is not a batch, so items cannot append to it', quote_literal(key), task
@@ -60,12 +35,13 @@ begin
   return pending_max_items;
 end
 $$`,
-  ),
-  // Checks the arguments of enqueue_items that check_enqueue does not.
-  createFunction(
-    "check_items",
-    { key: "text", key_mode: "text", items: "jsonb", max_items: "int" },
-    `returns void language plpgsql set search_path = pg_catalog, pg_temp as $$
+)
+
+/** Definition of the function `check_items`, which checks the arguments of enqueue_items that check_enqueue does not. */
+export const checkItems = defineFunction(
+  "check_items",
+  { key: "text", key_mode: "text", items: "jsonb", max_items: "int" },
+  `returns void language plpgsql set search_path = pg_catalog, pg_temp as $$
 begin
   if max_items is null or max_items < 1 then
     raise exception 'max_items must be an integer from 1 to 2147483647, got %', max_items using errcode = 'invalid_parameter_value';
@@ -83,31 +59,34 @@ begin
   end if;
 end
 $$`,
-  ),
-  // Appends items to the open batch of their key and splits what does not fit into new jobs: full ones, sealed and due at once, and at most one partial one, which takes more items.
-  // An open batch of another capacity, such as after a deploy that changes maxItems, is sealed with its items and run time, and the items go to new jobs.
-  // The advisory lock serializes the batch enqueues of a key until the transaction ends, so the next statement, whose snapshot is new, sees the open batch of an enqueue that held the lock, and two enqueues never both insert one; claims, which take no such lock, skip a batch that the enqueue holds.
-  // It returns a row of each job that took items, in the order of their items: the open batch first, if it takes items, then the new jobs; none for no items.
-  createFunction(
-    "enqueue_items",
-    {
-      task: "text",
-      items: "jsonb",
-      max_items: "int",
-      scope: { type: "text", default: "''" },
-      key: { type: "text", default: "null" },
-      queue: { type: "text", default: "null" },
-      key_mode: { type: "text", default: "null" },
-      run_at: { type: "timestamptz", default: "null" },
-      delay: { type: "float8", default: "null" },
-      max_wait: { type: "float8", default: "null" },
-      max_attempts: { type: "int", default: "null" },
-      reset_attempts: { type: "boolean", default: "null" },
-      now: { type: "timestamptz", default: "null" },
-      id: { mode: "out", type: "bigint" },
-      created: { mode: "out", type: "boolean" },
-    },
-    `returns setof record language sql
+)
+
+/**
+ * Definition of the function `enqueue_items`, which appends items to the open batch of their key and splits what does not fit into new jobs: full ones, sealed and due at once, and at most one partial one, which takes more items.
+ * An open batch of another capacity, such as after a deploy that changes maxItems, is sealed with its items and run time, and the items go to new jobs.
+ * The advisory lock serializes the batch enqueues of a key until the transaction ends, so the next statement, whose snapshot is new, sees the open batch of an enqueue that held the lock, and two enqueues never both insert one; claims, which take no such lock, skip a batch that the enqueue holds.
+ * It returns a row of each job that took items, in the order of their items: the open batch first, if it takes items, then the new jobs; none for no items.
+ */
+export const enqueueItems = defineFunction(
+  "enqueue_items",
+  {
+    task: "text",
+    items: "jsonb",
+    max_items: "int",
+    scope: { type: "text", default: "''" },
+    key: { type: "text", default: "null" },
+    queue: { type: "text", default: "null" },
+    key_mode: { type: "text", default: "null" },
+    run_at: { type: "timestamptz", default: "null" },
+    delay: { type: "float8", default: "null" },
+    max_wait: { type: "float8", default: "null" },
+    max_attempts: { type: "int", default: "null" },
+    reset_attempts: { type: "boolean", default: "null" },
+    now: { type: "timestamptz", default: "null" },
+    id: { mode: "out", type: "bigint" },
+    created: { mode: "out", type: "boolean" },
+  },
+  `returns setof record language sql
 begin atomic
   select check_enqueue(enqueue_items.task, enqueue_items.scope, enqueue_items.key_mode, enqueue_items.run_at, enqueue_items.delay,
                        enqueue_items.max_wait, enqueue_items.max_attempts);
@@ -186,12 +165,15 @@ begin atomic
   ) x
   order by x.ord;
 end`,
-  ),
-  // A copy of the statement of `insertOne` and `mergeIntoPendingJob` of `sql/enqueue.ts` at this migration, whose test compares the two.
-  createFunction(
-    "enqueue",
-    enqueueParameters,
-    `language sql
+)
+
+/**
+ * Definition of the function `enqueue`: a copy of the statement of `insertOne` and `mergeIntoPendingJob` of `sql/enqueue.ts` at this migration, whose test compares the two.
+ */
+export const enqueue = defineFunction(
+  previousEnqueue.name,
+  previousEnqueue.parameters,
+  `language sql
 begin atomic
   select check_enqueue(enqueue.task, enqueue.scope, enqueue.key_mode, enqueue.run_at, enqueue.delay, enqueue.max_wait, enqueue.max_attempts);
   insert into job as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts)
@@ -221,13 +203,15 @@ begin atomic
   -- xmax = 0 tells an inserted row from an updated one.
   returning j.id, j.xmax = 0;
 end`,
-  ),
-  // A copy of the statement of `retryFailedJob` of `producer/administration.ts` at this migration, as in `0006_retry_function`.
-  replaceFunction(
-    "retry",
-    retryParameters,
-    retryDefinition,
-    `returns setof record language sql
+)
+
+/**
+ * Definition of the function `retry`: a copy of the statement of `retryFailedJob` of `producer/administration.ts` at this migration, as in `0006_retry_function`.
+ */
+export const retry = defineFunction(
+  previousRetry.name,
+  previousRetry.parameters,
+  `returns setof record language sql
 begin atomic
   with f as (
     select j.id, j.scope, j.task, j.key, j.max_items from job j
@@ -246,5 +230,39 @@ begin atomic
   )
   select exists (select from u), (select c.id from c) from f;
 end`,
-  ),
+)
+
+export default defineMigration([
+  // The body of enqueue depends on every column of the table through its ON CONFLICT, so it is dropped before the columns are added, and a rollback creates it after they are dropped.
+  dropFunction(previousEnqueue),
+  // The capacity of a batch job, null for a job that is not a batch, and whether a batch job takes no more items.
+  // NOT VALID skips the scan of the existing rows, which all pass, since their max_items is null and their sealed false; every later write is checked.
+  alterTable("job", {
+    addColumns: { max_items: "int", sealed: "boolean not null default false" },
+    addConstraints: {
+      job_max_items_check: "check (max_items >= 1) not valid",
+      job_sealed_check: "check (not sealed or max_items is not null) not valid",
+    },
+  }),
+  // A sealed batch job keeps its key but takes no more input, so several of a key may wait beside the job that does.
+  dropIndex("job", ["scope", "task", "key"], {
+    name: "job_pending_key_idx",
+    unique: true,
+    where: "state = 'pending' and key is not null",
+  }),
+  createIndex("job", ["scope", "task", "key"], {
+    name: "job_open_key_idx",
+    unique: true,
+    where: "state = 'pending' and key is not null and not sealed",
+  }),
+  // Finds the sealed batch jobs of a key, which the unique index leaves out, for a delete of the pending jobs of a key.
+  createIndex("job", ["scope", "task", "key"], {
+    name: "job_sealed_key_idx",
+    where: "state = 'pending' and sealed",
+  }),
+  createFunction(checkMerge),
+  createFunction(checkItems),
+  createFunction(enqueueItems),
+  createFunction(enqueue),
+  replaceFunction(previousRetry, retry),
 ])

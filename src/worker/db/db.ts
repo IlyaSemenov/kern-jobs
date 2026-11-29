@@ -1,6 +1,6 @@
 // Worker ORM schema, which each worker binds to its database.
 
-import { bindSchema, type DbOf, defineSchema, defineSequence } from "kern-orm"
+import { bindSchema, type DbOf, declareSequence, defineSchema } from "kern-orm"
 import type { Database } from "kern-orm/db"
 
 import { job } from "./tables/job"
@@ -14,7 +14,7 @@ export const schema = defineSchema({
   job,
   schedule,
   /** Sequence of the claim ids. */
-  claimSeq: defineSequence("claim_seq"),
+  claimSeq: declareSequence("claim_seq"),
 })
 
 /** Worker database with its ORM schema bound. */

@@ -2,7 +2,7 @@
 // Test connections do not add the test schema to `search_path`, so statements must qualify their names.
 
 import { migrate } from "kern-migrations"
-import { columnsOf, type DbSqlQueryTemplate, type Selectable } from "kern-orm"
+import { aliasOf, columnsOf, type DbSqlQueryTemplate, type Selectable } from "kern-orm"
 import {
   type Connection,
   createDatabase,
@@ -288,9 +288,10 @@ export async function jobs(
   query: DbSqlQueryTemplate,
   where: SqlFragment = sql`true`,
 ): Promise<JobRow[]> {
-  const columns = columnsOf(job, "*", { alias: "j" })
+  const j = aliasOf(job, "j")
+  const columns = columnsOf(j, "*")
   const rows = await query`
-    select ${columns} from ${schema.job} j where ${where} order by j.id`.select({
+    select ${columns} from ${j} where ${where} order by j.id`.select({
     job: columns,
   })
   return rows.map(row => row.job)

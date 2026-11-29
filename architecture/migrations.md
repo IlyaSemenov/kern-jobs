@@ -9,6 +9,7 @@ The column names, types, and nullability declared in `worker/db/tables/` must ma
 
 - `migration/migrations.ts` defines the history from loaders of the migrations of `migration/migrations/`, each the default export of a module named by its key, such as `0001_create_job`, so that a worker that checks the schema loads none of them.
 - A migration builds its objects with the helpers of kern-migrations, and writes SQL only for what they lack.
+- A migration exports the definition of each function and view that it creates or replaces, by `defineFunction` and `defineView` of kern-migrations, and a later migration that replaces, recreates, or drops the object imports the definition from the migration that defined it last.
 - The history keeps its applied migrations in the table `migration` of the schema of the jobs, named without a prefix like the job table.
 - A migration names the table, the sequence, and the indexes without a PostgreSQL schema, which the search path of its transaction gives, so that the history applies to a schema of any name.
 - A released migration never changes: a change of the schema is a new migration.

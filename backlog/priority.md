@@ -57,7 +57,7 @@ Migration `0008_priority`:
 - Add `job_queue_priority_idx` on `(priority desc, run_at)` of pending rows with a queue, which only the peek uses.
 - Keep `job_queue_ready_idx`, which serves the queue scan and the head.
 - Drop `enqueue`, `enqueue_items`, and `check_enqueue` before the column is added and create them after it, with the new parameter: `enqueue` depends on every column through `excluded`, and a new parameter is a new signature.
-  The rollback needs their definitions of `0005_enqueue_function` and `0007_batches`: export those of `0007_batches` from its module without changing their SQL, as `0005_enqueue_function` exports its own.
+  The rollback takes their definitions from `0005_enqueue_function` and `0007_batches`, which export them.
 - `retry` needs no change: it names its columns and leaves `priority` alone.
 
 Declare the column in `worker/db/tables/job.ts`.

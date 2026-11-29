@@ -1,14 +1,16 @@
 // The view `job_summary`: a public summary of the jobs of each task in each scope for metrics.
 // Its columns are a public contract: a later migration changes the view by `replaceView`, which keeps its grants, and only appends columns.
 
-import { createView, defineMigration } from "kern-migrations"
+import { createView, defineMigration, defineView } from "kern-migrations"
 
-export default defineMigration(
-  // Every condition takes the time of the statement, as the statements of the core do.
-  // A job in the backoff of a retry has `not_before` ahead, and `run_at` is never below `not_before`, so `due`, `scheduled`, and `retrying` split the pending jobs.
-  createView(
-    "job_summary",
-    `
+/**
+ * Definition of the view `job_summary`.
+ * Every condition takes the time of the statement, as the statements of the core do.
+ * A job in the backoff of a retry has `not_before` ahead, and `run_at` is never below `not_before`, so `due`, `scheduled`, and `retrying` split the pending jobs.
+ */
+export const jobSummary = defineView(
+  "job_summary",
+  `
 select
   scope,
   task,
@@ -31,5 +33,6 @@ select
 from job
 group by scope, task
 `,
-  ),
 )
+
+export default defineMigration(createView(jobSummary))

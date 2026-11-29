@@ -1,11 +1,11 @@
 // Job table of the worker ORM schema.
 
 import type { KeyMode } from "../../../sql/job"
-import { defineTable } from "../base"
+import { declareTable } from "../base"
 import * as t from "../types"
 
 /** Job table, which typed worker queries use and hand-written statements select through `columnsOf`. */
-export const job = defineTable("job", {
+export const job = declareTable("job", {
   id: t.bigintText.primaryKey(),
   task: t.text,
   scope: t.text,

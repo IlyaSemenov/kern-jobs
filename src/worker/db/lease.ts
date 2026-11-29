@@ -1,17 +1,30 @@
 // Leases of claimed jobs: heartbeats that extend them, and the reaper that returns expired jobs or the jobs of a worker that has ended.
 
-import type { DbSqlQueryTemplate } from "kern-orm"
-import { isQueryError, param, sql, type SqlFragment } from "kern-orm/db"
+import {
+  aliasOf,
+  columnNameOf,
+  type DbSqlQueryTemplate,
+  isQueryError,
+  param,
+  rowsOf,
+  sql,
+  type SqlPart,
+  type UntypedExpression,
+} from "kern-orm"
 
 import { toStatementLabel } from "../../sql/statement"
 import { FAILURE_MESSAGES, type FailureReason } from "../../task/failure"
 
+import { declareRows } from "./base"
 import type { ClaimRef } from "./claim"
-import { schema } from "./db"
-import { insertFailureJobsSql } from "./failure"
+import { failedJobRows, insertFailureJobsSql } from "./failure"
 import { nowSql, pauseSql } from "./sql"
+import { job } from "./tables/job"
 import * as t from "./types"
 import { isUniqueViolation } from "./violation"
+
+/** Job table under the alias `j` of the active rows that a heartbeat extends or a reap returns. */
+const active = aliasOf(job, "j")
 
 /** Claim that a heartbeat extends, with its lease in seconds. */
 export interface HeartbeatClaim extends ClaimRef {
@@ -52,15 +65,15 @@ export async function heartbeat(
     with x as (
       select * from unnest(${ids}, ${claimIds}, ${leases}) as x(id, claim_id, lease)
     ), owned as (
-      select j.claim_id from ${schema.job} j join x on j.id = x.id and j.claim_id = x.claim_id where j.state = 'active'
+      select ${active.claimId} from ${active} join x on ${active.id} = x.id and ${active.claimId} = x.claim_id where ${active.state} = 'active'
     ), locked as (
-      select j.id, x.lease from ${schema.job} j join x on j.id = x.id and j.claim_id = x.claim_id
-      where j.state = 'active' and ${pauseSql("heartbeat")}
+      select ${active.id}, x.lease from ${active} join x on ${active.id} = x.id and ${active.claimId} = x.claim_id
+      where ${active.state} = 'active' and ${pauseSql("heartbeat")}
       for update of j skip locked
     ), extended as (
-      update ${schema.job} j set lease_until = greatest(j.lease_until, ${nowSql(o.now)} + make_interval(secs => l.lease))
-      from locked l where j.id = l.id
-      returning j.claim_id
+      update ${active} set ${columnNameOf(active.leaseUntil)} = greatest(${active.leaseUntil}, ${nowSql(o.now)} + make_interval(secs => l.lease))
+      from locked l where ${active.id} = l.id
+      returning ${active.claimId}
     )
     select o.claim_id, (o.claim_id in (select claim_id from extended)) as extended from owned o`
     .comment(toStatementLabel("heartbeat:extend"))
@@ -108,25 +121,28 @@ export interface ReapStats {
 /** Active rows that a reap returns, the `last_error` that it gives them, and the reason that the `JobFailure` of a failure job records. */
 interface ReapTarget {
   /** Condition of the rows of the alias `j`. */
-  condition: SqlFragment
+  condition: UntypedExpression
   error: string
   reason: Extract<FailureReason, "lease-expired" | "worker-restarted">
 }
 
 /** Returns the rows that a reap with these options returns at `now`. */
-function toReapTarget(o: ReapOptions, now: SqlFragment): ReapTarget {
+function toReapTarget(o: ReapOptions, now: SqlPart): ReapTarget {
   return o.worker === undefined
     ? {
-        condition: sql`j.lease_until < ${now}`,
+        condition: sql`${active.leaseUntil} < ${now}`,
         error: FAILURE_MESSAGES["lease-expired"],
         reason: "lease-expired",
       }
     : {
-        condition: sql`j.locked_by = ${o.worker}`,
+        condition: sql`${active.lockedBy} = ${o.worker}`,
         error: FAILURE_MESSAGES["worker-restarted"],
         reason: "worker-restarted",
       }
 }
+
+/** Rows that a reap statement returns: those of a fail, and whether the job lost its key. */
+const reapedRows = declareRows({ ...failedJobRows.columns, detached: t.boolean })
 
 /** Options of one reap statement. */
 interface ReapStatementOptions {
@@ -149,41 +165,46 @@ interface ReapStatementOptions {
 function reapStatement(
   query: DbSqlQueryTemplate,
   target: ReapTarget,
-  now: SqlFragment,
+  now: SqlPart,
   o: ReapStatementOptions,
 ) {
   const onlyId = param(t.bigintText.nullable(), o.onlyId)
+  const pending = aliasOf(job, "p")
+  const returned = rowsOf(reapedRows, "returned")
   return query`
     with timeout as materialized (
       select set_config('lock_timeout', ${String(o.lockTimeoutMs)}, true)
     ), candidates as (
-      select j.id, j.scope, j.task, j.key, j.attempts, j.max_attempts, j.max_items, j.claim_id from ${schema.job} j, timeout
-      where j.state = 'active' and ${target.condition} and (${onlyId} is null or j.id = ${onlyId})
-      order by j.id
+      select ${active.id}, ${active.scope}, ${active.task}, ${active.key}, ${active.attempts}, ${active.maxAttempts}, ${active.maxItems}, ${active.claimId}
+      from ${active}, timeout
+      where ${active.state} = 'active' and ${target.condition} and (${onlyId} is null or ${active.id} = ${onlyId})
+      order by ${active.id}
       limit ${o.limit}
       for update of j skip locked
     ), ranked as (
       select e.*,
         ${pauseSql("reap")} as paused,
         row_number() over (partition by scope, task, key, attempts >= max_attempts, max_items is null order by id desc) as rn,
-        exists (select 1 from ${schema.job} p
-                where p.state = 'pending' and not p.sealed and p.scope = e.scope and p.task = e.task and p.key = e.key) as has_pending
+        exists (select 1 from ${pending}
+                where ${pending.state} = 'pending' and not ${pending.sealed} and ${pending.scope} = e.scope and ${pending.task} = e.task
+                  and ${pending.key} = e.key) as has_pending
       from candidates e
-    ), returned as (
-      update ${schema.job} j set
-        state = case when r.attempts >= r.max_attempts then 'failed' else 'pending' end,
-        key = case when r.attempts < r.max_attempts and r.key is not null and r.max_items is null
+    ), ${returned} as (
+      update ${active} set
+        ${columnNameOf(active.state)} = case when r.attempts >= r.max_attempts then 'failed' else 'pending' end,
+        ${columnNameOf(active.key)} = case when r.attempts < r.max_attempts and r.key is not null and r.max_items is null
                         and (${param(t.boolean, o.forceDetach)} or r.has_pending or r.rn > 1)
-                   then null else j.key end,
-        run_at = ${now}, not_before = ${now}, window_started_at = ${now},
-        failed_at = case when r.attempts >= r.max_attempts then ${now} end,
-        claim_id = null, locked_by = null, lease_until = null, last_error = ${target.error}
-      from ranked r where j.id = r.id
-      returning j.*, r.claim_id as failed_claim_id, (j.key is null and r.key is not null) as detached
+                   then null else ${active.key} end,
+        ${columnNameOf(active.runAt)} = ${now}, ${columnNameOf(active.notBefore)} = ${now}, ${columnNameOf(active.windowStartedAt)} = ${now},
+        ${columnNameOf(active.failedAt)} = case when r.attempts >= r.max_attempts then ${now} end,
+        ${columnNameOf(active.claimId)} = null, ${columnNameOf(active.lockedBy)} = null, ${columnNameOf(active.leaseUntil)} = null,
+        ${columnNameOf(active.lastError)} = ${target.error}
+      from ranked r where ${active.id} = r.id
+      returning j.*, r.claim_id as ${columnNameOf(returned.failedClaimId)}, (${active.key} is null and r.key is not null) as ${columnNameOf(returned.detached)}
     ), inserted as (
-      ${insertFailureJobsSql(sql`returned`, target.reason)}
+      ${insertFailureJobsSql(returned, target.reason)}
     )
-    select id, state, detached from returned`
+    select ${returned.id}, ${returned.state}, ${returned.detached} from ${returned}`
     .comment(toStatementLabel("reap:batch"))
     .select({ id: t.bigintText, state: t.text.of<Reaped["state"]>(), detached: t.boolean })
 }
@@ -223,9 +244,9 @@ export async function reap(
     else throw e
   }
   const candidates = await query`
-    select j.id from ${schema.job} j
-    where j.state = 'active' and ${target.condition}
-    order by j.id
+    select ${active.id} from ${active}
+    where ${active.state} = 'active' and ${target.condition}
+    order by ${active.id}
     limit ${limit}`
     .comment(toStatementLabel("reap:ids"))
     .select({ id: t.bigintText })
