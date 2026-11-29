@@ -7,7 +7,7 @@ kern-jobs is a background job library on PostgreSQL for TypeScript.
 Before changing the public API, package behavior, supported runtimes, or user documentation, read the pages of the user documentation in [docs/](docs/) that the change affects.
 
 Before changing a module, read [architecture/README.md](architecture/README.md) and the files that its map lists for the module, and keep them in sync with the code.
-Keep [architecture/](architecture/README.md) to the code as it is: record a contract in the file of its topic and unresolved design of the code in its Open questions; list a new file in the map.
+Keep [architecture/](architecture/README.md) to the code as it is: record a contract in the file of its topic and unresolved design of the code in its Open questions; list a new file and name a new object of the schema, such as a table, view, or SQL function, in the map.
 Before writing a SQL statement of the core, also read [Statements](architecture/drivers.md#statements).
 In architecture/, state what users must do as a requirement of the contract, such as "must run in autocommit", rather than as a description of what users do.
 

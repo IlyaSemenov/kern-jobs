@@ -60,12 +60,12 @@ Modules of `sql/` other than tests must not import kern-db or kern-orm, not even
 
 Module paths are relative to `src/`.
 
-- [Data model](data-model.md): the table, its states, indexes, and invariants, and the summary views; `sql/job-table.ts`, `sql/job.ts`, `migration/migrations/0003_job_summary.ts`, `migration/migrations/0004_failure_jobs.ts`, `migration/migrations/0007_batches.ts`, `migration/migrations/0008_priority.ts`, and `migration/migrations/0009_job_priority_summary.ts`.
-- [Migrations](migrations.md): the history of the migrations of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
-- [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, batches, and the SQL functions `enqueue` and `enqueue_items`; `sql/enqueue.ts`, `migration/migrations/0005_enqueue_function.ts`, `migration/migrations/0007_batches.ts`, and `migration/migrations/0008_priority.ts`.
+- [Data model](data-model.md): the table `job`, its states, indexes, and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
+- [Migrations](migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
+- [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
 - [Producer](producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.
-- [Schedules](schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
-- [Administration](administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`, `migration/migrations/0006_retry_function.ts`, and `migration/migrations/0007_batches.ts`.
+- [Schedules](schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors in the table `schedule`, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
+- [Administration](administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`.
 - [Claiming](claiming.md): claiming jobs with and without queues, priorities, and the claim cycle; `worker/db/claim.ts`.
 - [Settlement](settlement.md): complete, fail, and connection loss in a transaction; `worker/db/settlement.ts`.
 - [Failure jobs](failure-jobs.md): the failure task that `implement` makes of `onFailure`, the stamp of each claim, and the failure job that a terminal failure inserts with its `JobFailure`; `worker/db/failure.ts`, `task/failure.ts`, `createFailureImplementation` and `resolveFailure` of `task/task.ts`, and `toManifestTasks` of `task/manifest.ts`.
