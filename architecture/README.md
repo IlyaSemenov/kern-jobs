@@ -60,7 +60,7 @@ Modules of `sql/` other than tests must not import kern-db or kern-orm, not even
 
 Module paths are relative to `src/`.
 
-- [Data model](data-model.md): the table, its states, indexes, and invariants, and the summary view; `sql/job-table.ts`, `sql/job.ts`, `migration/migrations/0003_job_summary.ts`, `migration/migrations/0004_failure_jobs.ts`, `migration/migrations/0007_batches.ts`, and `migration/migrations/0008_priority.ts`.
+- [Data model](data-model.md): the table, its states, indexes, and invariants, and the summary views; `sql/job-table.ts`, `sql/job.ts`, `migration/migrations/0003_job_summary.ts`, `migration/migrations/0004_failure_jobs.ts`, `migration/migrations/0007_batches.ts`, `migration/migrations/0008_priority.ts`, and `migration/migrations/0009_job_priority_summary.ts`.
 - [Migrations](migrations.md): the history of the migrations of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
 - [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, batches, and the SQL functions `enqueue` and `enqueue_items`; `sql/enqueue.ts`, `migration/migrations/0005_enqueue_function.ts`, `migration/migrations/0007_batches.ts`, and `migration/migrations/0008_priority.ts`.
 - [Producer](producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.

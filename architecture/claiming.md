@@ -64,7 +64,7 @@ At each level:
 The worker keeps the split and the cursor of each level between cycles, since state shared by the levels would let the fills of one level decide the order of another: a lower level would start after the queue that a higher level served last, and a level that gets one slot per cycle could give it to the same class every time.
 A peek drops the state of the levels that it passed without ready jobs, so the worker keeps only the levels that had ready jobs at their last visit.
 
-Under a continuous inflow above capacity at one level, neither class nor any queue of the level starves ([decision](../decisions/claiming/slot-split.md)); a steady inflow at a higher level starves the lower ones, as the order requires.
+Under a continuous inflow above capacity at one level, neither class nor any queue of the level starves ([decision](../decisions/claiming/slot-split.md)); a steady inflow at a higher level starves the lower ones, as the order requires, and the [summary of each priority](data-model.md#summary-of-each-priority) shows the age of the oldest due job of each level.
 
 The cycle keeps no level between cycles: a job that becomes ready above a level that the cycle already left waits for the next cycle, which a freed slot or the poll interval starts.
 

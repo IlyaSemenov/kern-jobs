@@ -64,12 +64,19 @@ Check constraints enforce these invariants for every write:
 
 The unique indexes, not the statements that check them, enforce the invariants of keys and queues, so a statement that acts on a stale snapshot fails with a unique violation (`23505`) instead of breaking an invariant, and the operation retries it ([decision](../decisions/claiming/queue-mutex-index.md)).
 
-## Summary view
+## Summary views
 
-The view `job_summary`, which the migrations create beside the table, summarizes the jobs for the metrics of an application, so that the application reads neither the columns of the table nor its rows ([decision](../decisions/administration/summary-view.md)).
+The views `job_summary` and `job_priority_summary`, which the migrations create beside the table, summarize the jobs for the metrics of an application, so that the application reads neither the columns of the table nor its rows ([decision](../decisions/administration/summary-view.md)).
+
+- Their conditions and ages take `statement_timestamp()` of the statement that reads them, as the statements of the core do ([PostgreSQL](postgresql.md#time)).
+- Their columns, their types, units, and meanings, and the grouping of their rows are a public contract: a migration changes a view only by the rule of [Migrations](migrations.md#history).
+- PostgreSQL checks the access to the table by the privileges of the owner of a view, the role that ran `migrateJobs`, so a role of the application needs only `USAGE` on the schema and `SELECT` on the views or on their columns.
+
+### Summary of each task
+
+`job_summary` summarizes the jobs of each task in each scope.
 
 - It has a row for each `(scope, task)` that has jobs; `scope` and `task`, `text`, are the stored values, and `scope` is the empty string for an unscoped job.
-- Its conditions and ages take `statement_timestamp()` of the statement that reads it, as the statements of the core do ([PostgreSQL](postgresql.md#time)).
 - The counts, `bigint`, are:
   - `due`: the pending jobs whose `run_at` has come;
   - `scheduled`: the pending jobs whose `run_at` is ahead and whose `not_before` is null or has come;
@@ -81,9 +88,17 @@ The view `job_summary`, which the migrations create beside the table, summarizes
 
 - `oldest_due_seconds`, `longest_running_seconds`, and `oldest_failed_seconds`, `double precision` in seconds, give the time since the earliest `run_at` of the due jobs, `locked_at` of the active jobs, and `failed_at` of the failed jobs, or null without such a job; `longest_running_seconds` counts from the claim, so it includes the wait of an active job for its settlement or for the reaper.
 - `most_attempts`, `integer`, is the greatest `attempts` of the pending and active jobs, which counts the claim of an active job, or null without such a job; failed jobs keep the attempts they spent until the application retries or deletes them, so they do not take part.
-- Its columns, their types, units, and meanings, and the grouping of its rows are a public contract: a migration changes the view only by the rule of [Migrations](migrations.md#history).
-- PostgreSQL checks the access to the table by the privileges of the owner of the view, the role that ran `migrateJobs`, so a role of the application needs only `USAGE` on the schema and `SELECT` on the view or on its columns.
 - The summary of every task aggregates every row of the table.
+
+### Summary of each priority
+
+`job_priority_summary` summarizes the pending and active jobs of each priority across every task and scope, so that an application sees the age of the oldest due job of each priority; it is a view of its own, since the rows of `job_summary` by `(scope, task)` are its contract.
+
+- It has a row for each `priority` that has pending or active jobs; `priority`, `smallint`, is the stored value.
+  Failed jobs do not take part, since their priority no longer orders a claim, so a priority with only failed jobs has no row.
+- `due`, `oldest_due_seconds`, and `running` have the conditions, types, and units of the columns of the same names of `job_summary`.
+- `due` counts a due job that waits for the active job of its queue too, so a growing `oldest_due_seconds` of a priority shows a delay, not by itself that claims break the order of priorities.
+- The summary aggregates every pending and active row of the table.
 
 ## Invariants
 

@@ -5,7 +5,6 @@ Within Next and Later, items run roughly from the most important; the order is a
 
 ## Next
 
-- [Priority summary view](priority-summary-view.md): `job_priority_summary`, which shows whether urgent jobs starve the others; required before the release of priorities.
 - [Worker events](worker-events.md): public events of the worker beside `onError`.
 - [Testing helpers](testing-helpers.md): reading and running the pending jobs of a test in its transaction.
 - [Administration](administration.md): check a key, and act on many jobs at once.

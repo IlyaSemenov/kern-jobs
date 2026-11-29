@@ -19,6 +19,7 @@ export const jobMigrations = defineMigrations(
     "0006_retry_function": () => import("./migrations/0006_retry_function"),
     "0007_batches": () => import("./migrations/0007_batches"),
     "0008_priority": () => import("./migrations/0008_priority"),
+    "0009_job_priority_summary": () => import("./migrations/0009_job_priority_summary"),
   },
   { tableName: MIGRATION_TABLE },
 )

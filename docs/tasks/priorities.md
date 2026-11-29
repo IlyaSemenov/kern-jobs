@@ -65,7 +65,7 @@ So do not put jobs of different urgency into one queue unless they must run one 
 - A job keeps its priority when it [retries](../workers/retries) without a merge, and the [failure job](../workers/failure-handlers#the-failure-job) of a job that fails for good gets the priority of the failed job.
 
 A steady stream of urgent jobs can keep every slot busy indefinitely, and the less urgent jobs wait all that time.
-Keep the urgent jobs few and short enough for your workers to keep up with them.
+Keep the urgent jobs few and short enough for your workers to keep up with them, and [watch the age of the oldest due job of each priority](../operations/monitoring#watch-the-priorities) to catch that.
 
 ## Jobs of a key
 

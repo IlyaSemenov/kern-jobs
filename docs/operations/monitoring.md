@@ -120,16 +120,41 @@ To count the errors of handlers as they happen, count the `handler` reports of [
 Retry jobs through [`jobs.retry`](./managing-jobs#retry-a-failed-job) or [from SQL](./managing-jobs#retry-from-sql).
 Delete jobs, including [old failed jobs](./managing-jobs#delete-failed-jobs), through `jobs` or [from SQL](./managing-jobs#delete-jobs-from-sql).
 
+### Watch the priorities
+
+To see whether jobs of a higher [priority](../tasks/priorities) hold back the less urgent ones, query the view `job_priority_summary`:
+
+```sql
+select priority, due, oldest_due_seconds, running
+from kern_jobs.job_priority_summary
+order by priority desc
+```
+
+The view has a row for each priority that has jobs that wait or run, across every task and scope:
+
+- `priority`: the priority of the jobs.
+- `due`: jobs that wait for a worker.
+- `oldest_due_seconds`: how long the oldest due job waits.
+- `running`: jobs that workers run.
+
+`oldest_due_seconds` is null when the priority has no due job.
+Failed jobs do not take part, so a priority whose jobs have all failed has no row.
+
+When the `oldest_due_seconds` of a low priority keeps growing while jobs of higher priorities run, check whether they take every slot of the workers that run the waiting tasks.
+A due job of a [queue](../tasks/queues) also waits for the jobs before it in its queue, so the age of a priority can grow behind a busy queue too.
+
+As with `job_summary`, query the view at the interval of your metrics, since it reads every job that waits or runs, and select its columns by name, since later versions only add columns to it.
+
 ### Grant access to a monitoring role
 
-To let the role of your metrics read the view, grant it the view alone:
+To let the role of your metrics read the views, grant it the views alone:
 
 ```sql
 grant usage on schema kern_jobs to monitoring;
-grant select on kern_jobs.job_summary to monitoring;
+grant select on kern_jobs.job_summary, kern_jobs.job_priority_summary to monitoring;
 ```
 
-The role reads the view without access to the job table, so it sees neither payloads nor errors of jobs.
+The role reads the views without access to the job table, so it sees neither payloads nor errors of jobs.
 
 ## Find the statements of kern-jobs
 
