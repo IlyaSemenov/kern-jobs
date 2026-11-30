@@ -1,6 +1,6 @@
 # Architecture
 
-kern-jobs is a background job library on PostgreSQL for TypeScript.
+kern-jobs is a PostgreSQL job queue for TypeScript.
 Jobs live in one table, and producers enqueue them with the connection of the application, so a job enqueued in a transaction becomes visible to workers when that transaction commits.
 
 Its core promises:

@@ -1,6 +1,10 @@
-# Comparison
+---
+description: Compare kern-jobs with Graphile Worker and pg-boss, PostgreSQL job queues for Node.js, by transactional enqueue, deduplication, debouncing, sequential queues, recurring jobs, and recovery from crashed workers.
+---
 
-This page helps you choose between kern-jobs and two other job queues that keep their jobs in PostgreSQL and run on Node.js: [Graphile Worker](https://worker.graphile.org/) and [pg-boss](https://github.com/timgit/pg-boss).
+# PostgreSQL Job Queue Comparison
+
+This page helps you choose between kern-jobs and two other PostgreSQL job queues for Node.js: [Graphile Worker](https://worker.graphile.org/) and [pg-boss](https://github.com/timgit/pg-boss).
 The comparison uses the documentation and source code of Graphile Worker 0.18.0 and pg-boss 12.38.1, reviewed in November 2026.
 
 ## When kern-jobs fits

@@ -1,8 +1,8 @@
 # kern-jobs
 
-Background jobs for TypeScript, stored in PostgreSQL.
-Enqueue typed jobs in the same transaction as your data changes, using your own client or ORM.
-Merge repeated enqueues, debounce bursts of updates, and run jobs one at a time per entity.
+kern-jobs is a type-safe PostgreSQL job queue for TypeScript that runs on Node.js and Bun.
+Enqueue background jobs in the same transaction as your data changes, through your own PostgreSQL client or ORM, with no Redis or separate queue service.
+Merge repeated enqueues, debounce bursts of updates, batch items, and run jobs one at a time per entity.
 Schedule recurring jobs with cron, without duplicates across workers.
 
 It works with postgres.js, node-postgres, Orchid ORM, kern-orm, kern-db, or [another client](https://ilyasemenov.github.io/kern-jobs/database-clients#other-clients) that runs parameterized SQL.

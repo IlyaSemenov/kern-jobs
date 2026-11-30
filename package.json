@@ -1,7 +1,7 @@
 {
   "name": "kern-jobs",
   "version": "0.10.0",
-  "description": "Background jobs on PostgreSQL for TypeScript: typed tasks, transactional enqueue, keys, debounce, queues, and leases.",
+  "description": "Type-safe PostgreSQL job queue for TypeScript with transactional enqueue, deduplication, debouncing, batching, sequential queues, and lease-based recovery.",
   "homepage": "https://ilyasemenov.github.io/kern-jobs/",
   "bugs": "https://github.com/IlyaSemenov/kern-jobs/issues",
   "license": "MIT",

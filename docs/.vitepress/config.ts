@@ -3,11 +3,17 @@ import { defineConfig } from "vitepress"
 export default defineConfig({
   title: "kern-jobs",
   description:
-    "Background jobs on PostgreSQL for TypeScript: typed tasks, transactional enqueue, keys, debounce, queues, and leases.",
+    "A type-safe PostgreSQL job queue for TypeScript with transactional enqueue, deduplication, debouncing, batching, recurring jobs, and lease-based recovery. No Redis required.",
   // Served from https://ilyasemenov.github.io/kern-jobs/
   base: "/kern-jobs/",
   cleanUrls: true,
   lastUpdated: true,
+  transformHead: ({ siteData, title, description }) => [
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:site_name", content: siteData.title }],
+    ["meta", { property: "og:title", content: title }],
+    ["meta", { property: "og:description", content: description }],
+  ],
   themeConfig: {
     nav: [
       { text: "Docs", link: "/getting-started" },

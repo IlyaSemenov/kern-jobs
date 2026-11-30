@@ -27,7 +27,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Partial failures of batches](partial-failures-of-batches.md): failed items that fail for good at once or retry after a given delay, and their errors as data.
 - [Payload validation](payload-validation.md): by a Standard Schema of the task.
 - [Retention](retention.md): deleting failed jobs after a configured time, and keeping completed jobs for a configured time.
-- [Published benchmarks](published-benchmarks.md): throughput and latency on stated hardware, against pg-boss and Graphile Worker on the same workload.
+- [Published benchmarks](published-benchmarks.md): throughput and latency on stated hardware, against pg-boss and Graphile Worker on the same workload, and the "high-performance" positioning that waits for them.
 - [Generic plan of the claim of jobs without a queue](generic-plan-of-claim-plain.md): a sequential scan of the table under a generic plan.
 
 ## Without a use case
