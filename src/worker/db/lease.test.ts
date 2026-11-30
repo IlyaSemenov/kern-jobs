@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
-import { param, sql } from "kern-orm/db"
+import { isUniqueViolation, param, sql } from "kern-orm/db"
 import { getBackendPid, waitForLock, waitForLockedStatement } from "kern-orm/testing"
 
 import { enqueue, enqueueItems } from "../../sql/enqueue"
@@ -24,7 +24,6 @@ import { schema } from "./db"
 import { heartbeat, reap } from "./lease"
 import { complete, fail } from "./settlement"
 import * as t from "./types"
-import { isUniqueViolation } from "./violation"
 
 let testSchema: TestSchema
 beforeEach(async () => {

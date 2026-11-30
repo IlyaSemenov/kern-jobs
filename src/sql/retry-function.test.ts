@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
-import { identifier } from "kern-orm/db"
+import { identifier, isUniqueViolation } from "kern-orm/db"
 import { waitForLock } from "kern-orm/testing"
 
 import { retryFailedJob } from "../producer/administration"
@@ -20,7 +20,6 @@ import { claimCycle, claimPlain } from "../worker/db/claim"
 import { schema } from "../worker/db/db"
 import { fail } from "../worker/db/settlement"
 import * as t from "../worker/db/types"
-import { isUniqueViolation } from "../worker/db/violation"
 
 import { enqueue, enqueueItems, type EnqueueParams } from "./enqueue"
 

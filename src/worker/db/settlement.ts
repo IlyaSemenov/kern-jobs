@@ -3,6 +3,7 @@
 import {
   aliasOf,
   columnNameOf,
+  isUniqueViolation,
   param,
   rowsOf,
   sql,
@@ -19,7 +20,6 @@ import { failedJobRows, insertFailureJobsSql } from "./failure"
 import { nowSql } from "./sql"
 import { job } from "./tables/job"
 import * as t from "./types"
-import { isUniqueViolation } from "./violation"
 
 /** Job table under the alias `j` of the row that a fail or requeue updates. */
 const returned = aliasOf(job, "j")

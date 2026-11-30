@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
-import { ConnectionError, sql, type StatementExecutor } from "kern-orm/db"
+import { ConnectionError, isUniqueViolation, sql, type StatementExecutor } from "kern-orm/db"
 import { waitForLock } from "kern-orm/testing"
 
 import { enqueue, enqueueMany, type EnqueueParams } from "../../sql/enqueue"
@@ -35,7 +35,6 @@ import type { WorkerDb } from "./db"
 import { schema } from "./db"
 import { complete } from "./settlement"
 import * as t from "./types"
-import { isUniqueViolation } from "./violation"
 
 let testSchema: TestSchema
 beforeEach(async () => {

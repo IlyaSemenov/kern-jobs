@@ -5,6 +5,7 @@ import {
   columnNameOf,
   type DbSqlQueryTemplate,
   isQueryError,
+  isUniqueViolation,
   param,
   rowsOf,
   sql,
@@ -21,7 +22,6 @@ import { failedJobRows, insertFailureJobsSql } from "./failure"
 import { nowSql, pauseSql } from "./sql"
 import { job } from "./tables/job"
 import * as t from "./types"
-import { isUniqueViolation } from "./violation"
 
 /** Job table under the alias `j` of the active rows that a heartbeat extends or a reap returns. */
 const active = aliasOf(job, "j")

@@ -8,6 +8,7 @@ import {
   columnsOf,
   type DbSqlQueryTemplate,
   identifier,
+  isUniqueViolation,
   param,
   type RecordOf,
   sql,
@@ -22,7 +23,6 @@ import { schema } from "./db"
 import { nowSql, pauseSql } from "./sql"
 import { job } from "./tables/job"
 import * as t from "./types"
-import { isUniqueViolation } from "./violation"
 
 /** Claimed job with its claim id, which every heartbeat and settlement of the claim must match. */
 export interface Claim {
