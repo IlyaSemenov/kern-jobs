@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.10.0
+
+### Minor Changes
+
+- 78838d0: Fix `transferGraphileWorkerJobs` overwriting a pending job of the same key, such as one enqueued after the switch, with the older job of Graphile Worker; the report counts such enqueues as `kept`.
+
 ## 0.9.0
 
 ### Minor Changes
