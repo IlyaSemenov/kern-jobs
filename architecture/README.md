@@ -42,6 +42,7 @@ This directory specifies the SQL core, the producer API, and the worker runtime:
 - `kern-jobs/migrations`, `migrations.ts`, gives what creates and updates the schema before producers and workers start: `migrateJobs`.
 - `kern-jobs/worker`, `worker.ts`, gives what only a worker process runs: `startWorker`, `waitForSignalAndStop` and `stopOnSignals`, the manifest and its check, the errors of handlers, the reason of an abort, and the type of a driver.
 - `kern-jobs/drivers/postgres-js` and `kern-jobs/drivers/node-postgres`, `drivers/postgres-js.ts` and `drivers/node-postgres.ts`, give the driver of kern-db over each client, which the worker and `migrateJobs` take.
+- `kern-jobs/transfer/graphile-worker`, `transfer/graphile-worker.ts`, gives what moves the pending jobs of Graphile Worker into kern-jobs when an application switches to it: `transferGraphileWorkerJobs`.
 
 Importing `kern-jobs` or `kern-jobs/testing` loads no database package (kern-db, kern-orm, or kern-migrations) or client library: these entries do not import them at runtime, and the statements of the main entry build their objects without `createStatement` of kern-db.
 The package test enqueues through the main entry, and records an enqueue and runs a handler through `kern-jobs/testing`, in a project that has none of them.
@@ -73,4 +74,5 @@ Module paths are relative to `src/`.
 - [PostgreSQL](postgresql.md): supported versions, isolation, transactions, and time; `sql/postgres.ts`.
 - [Drivers](drivers.md): the drivers of kern-db that the worker relies on, the statements of the core, the connections of the worker, and transactions; `drivers/`, `worker/driver.ts`, `worker/db/db.ts`, `worker/db/base.ts`, `worker/db/types.ts`, `worker/db/tables/`, `sql/statement.ts`, `worker/db/sql.ts`, and `worker/db/violation.ts`.
 - [Testing](testing.md): the test double of the jobs API and the runs of a handler and of `onFailure` in a test; `testing/`.
+- [Transfer](transfer.md): moving the pending jobs of Graphile Worker into kern-jobs; `transfer/`.
 - [Worker](worker.md): the worker of an application and its runtime: options, implementations of tasks and the manifest, handler errors and backoff, the check of the schema, slots, claiming, leases, settlement, the reaper, stopping, and errors; `worker/`, `task/manifest.ts`, `task/run-handler.ts`, `task/errors.ts`, and `task/backoff.ts`.

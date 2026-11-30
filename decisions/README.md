@@ -72,6 +72,11 @@ Measurements come from one machine without network, so they compare designs rath
 - [The lease and the backoff are code of the task](tasks/worker-settings.md): the row stores neither.
 - [Handlers decide terminal errors and retry delays by error classes](tasks/handler-errors.md).
 
+## Transfer
+
+- [A transferred job is enqueued anew](transfer/re-enqueue.md), with the options of its task, rather than copied with its attempts, key, queue, and priority.
+- [The transfer deletes the jobs it moves and leaves the others](transfer/leave-unavailable-jobs.md), rather than dropping the schema of Graphile Worker or rejecting while it runs a job.
+
 ## Leases
 
 - [Fencing by a claim id](leases/claim-id-fencing.md).

@@ -69,6 +69,10 @@ export default defineConfig({
         ],
       },
       { text: "Testing", link: "/testing/" },
+      {
+        text: "Migrating",
+        items: [{ text: "From Graphile Worker", link: "/migrating/graphile-worker" }],
+      },
     ],
     search: { provider: "local" },
     editLink: {

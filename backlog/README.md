@@ -41,6 +41,7 @@ Ideas that wait for an application that needs them, or that are not planned.
 - [Schedule extensions](schedule-extensions.md): time zones, recurrence rules, bounded multi-occurrence recovery, cheaper checks, lag monitoring, and scoped batch tasks.
 - [Slots reserved by priority](slots-reserved-by-priority.md): slots that only urgent jobs take.
 - [Priority within a queue](priority-within-a-queue.md): a shorter wait of an urgent job behind the background jobs of its queue, which still run one at a time.
+- [Transfer from pg-boss](transfer-from-pg-boss.md): moving the pending jobs of pg-boss into kern-jobs, as from Graphile Worker.
 
 ## Keeping the backlog
 

@@ -8,6 +8,7 @@ export default defineConfig({
     "src/testing.ts",
     "src/drivers/postgres-js.ts",
     "src/drivers/node-postgres.ts",
+    "src/transfer/graphile-worker.ts",
   ],
   format: "esm",
   dts: true,
