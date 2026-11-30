@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.8.1
+
+### Patch Changes
+
+- fdc77ba: Speed up queries that read jobs or their summary for one scope.
+
 ## 0.8.0
 
 ### Minor Changes
