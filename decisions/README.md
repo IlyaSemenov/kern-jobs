@@ -90,6 +90,7 @@ Measurements come from one machine without network, so they compare designs rath
 - [An application deletes jobs from SQL by a statement of its own](administration/delete-from-sql.md), with a condition on their state, rather than by SQL functions of the schema: the columns of its conditions bind later migrations.
 - [The scope of the jobs API limits administration](administration/scope-limits-administration.md): without a scope, to unscoped jobs; `ALL_SCOPES` reaches every scope.
 - [Metrics read a summary view](administration/summary-view.md), not the columns of the job table.
+- [A single-column index serves reads of one scope](administration/scope-index.md), saving space over `(scope, id)`, which also orders jobs by ID within a scope.
 
 ## Worker
 

@@ -111,7 +111,7 @@ A growing `oldest_due_seconds` means that the workers do not keep up, or that no
 A job of a [queue](../tasks/queues) also waits for the jobs before it in its queue.
 Compare `longest_running_seconds` with the usual run time of the task to find a handler that hangs, or a job of a worker that ended, which stays running until a worker returns it, as [Leases](../workers/leases) describes.
 
-A summary of every task reads every job, so query it at the interval of your metrics rather than often.
+A summary across all scopes reads every job, so query it at the interval of your metrics rather than often.
 Later versions of kern-jobs only add columns to the view, so select the columns by name.
 
 A worker deletes a job when it completes, so the view does not count completed jobs.
@@ -119,6 +119,42 @@ To count the errors of handlers as they happen, count the `handler` reports of [
 
 Retry jobs through [`jobs.retry`](./managing-jobs#retry-a-failed-job) or [from SQL](./managing-jobs#retry-from-sql).
 Delete jobs, including [old failed jobs](./managing-jobs#delete-failed-jobs), through `jobs` or [from SQL](./managing-jobs#delete-jobs-from-sql).
+
+### Inspect one scope
+
+To see how many jobs of each task are waiting, running, or failed in one [scope](../tasks/scopes), filter the summary by scope.
+For example, an application that uses tenant IDs as scopes can show the backlog for tenant `acme`:
+
+```sql
+select
+  task,
+  due,
+  oldest_due_seconds,
+  scheduled,
+  retrying,
+  running,
+  longest_running_seconds,
+  failed,
+  oldest_failed_seconds,
+  most_attempts
+from kern_jobs.job_summary
+where scope = 'acme'
+order by task
+```
+
+To see the jobs behind the counts for `search.indexProduct`, query the job table with the database role of your application:
+
+```sql
+select id, state, attempts
+from kern_jobs.job
+where scope = 'acme' and task = 'search.indexProduct'
+order by id desc
+limit 50
+```
+
+A `pending` job contributes to `due`, `scheduled`, or `retrying`.
+An `active` job contributes to `running`, and a `failed` job to `failed`.
+For an active job, `attempts` includes the current attempt.
 
 ### Watch the priorities
 

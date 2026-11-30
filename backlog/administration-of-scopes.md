@@ -1,6 +1,6 @@
 # Administration of scopes
 
-Listing the jobs of a scope by task and state without their payloads, which may hold personal data; `deletePending` and `deleteFailed` delete its pending and failed jobs, such as when a tenant is deleted.
+An application can [inspect the jobs of a scope](../docs/operations/monitoring.md#inspect-one-scope) and delete its pending and failed jobs with `deletePending` and `deleteFailed`, such as when a tenant is deleted.
 
 Preliminary, the end of a scope, such as of a deleted tenant, is a protocol of the application, which kern-jobs supports but cannot run alone:
 

@@ -15,7 +15,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Claiming with many queues](claiming-with-many-queues.md): the cost of a queue per entity, as Keys suggests.
 - [Plain peek](plain-peek.md): the peek of a claim cycle without recursion, once the minimum version is PostgreSQL 18.
 - [Levels without claimable heads](levels-without-claimable-heads.md): a claim cycle scans the queues at each priority whose due jobs wait behind the heads of their queues.
-- [Administration of scopes](administration-of-scopes.md): list the jobs of a scope.
+- [Administration of scopes](administration-of-scopes.md): whether workers should skip the jobs of a scope that is ending.
 - [Shared heartbeat connection](shared-heartbeat-connection.md): one heartbeat connection for the workers of a process.
 - [Enqueue in an explicit transaction](enqueue-in-an-explicit-transaction.md): `jobs.using(client).enqueue(…)`.
 - [Placement of the job table](placement-of-the-job-table.md): a table in a schema of the application or of each tenant, and partitions by scope.

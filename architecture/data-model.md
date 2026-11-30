@@ -61,6 +61,7 @@ Check constraints enforce these invariants for every write:
 - `job_queue_ready_idx` on `(scope, queue, run_at, id)` of pending rows with a queue serves the queue scan and the queue head.
 - `job_queue_priority_idx` on `(priority desc, run_at)` of pending rows with a queue serves only the peek of their priorities.
 - `job_active_lease_idx` on `lease_until` of active rows serves the reaper.
+- `job_scope_idx` on `scope` serves reads of one scope across all job states ([decision](../decisions/administration/scope-index.md)).
 
 The unique indexes, not the statements that check them, enforce the invariants of keys and queues, so a statement that acts on a stale snapshot fails with a unique violation (`23505`) instead of breaking an invariant, and the operation retries it ([decision](../decisions/claiming/queue-mutex-index.md)).
 

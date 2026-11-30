@@ -4,8 +4,9 @@ An application retries failed jobs and deletes pending or failed ones by id thro
 None of them changes an active row, since the database cannot stop the handler of a running job.
 A failure job is an ordinary job of its failure task, which they reach as any job of that task, the `failure.task` of the implementation, and none of them changes a failure job by the job whose failure inserted it ([Failure jobs](failure-jobs.md#consequences-of-ordinary-jobs)).
 
-The application inspects failed jobs by reading the table ([Data model](data-model.md#columns)).
-It deletes pending and failed jobs through `jobs` or by a statement of its own ([Delete from SQL](#delete-from-sql)), and must change the table otherwise only through `jobs` and the SQL functions [`enqueue` and `enqueue_items`](enqueue.md#sql-function) and [`retry`](#sql-function), since workers and enqueues rely on the rows that they write.
+The application inspects individual jobs by reading the table, including the jobs of one scope in every state ([Data model](data-model.md#columns)).
+Migrations must preserve the table `job` and its columns for inspecting jobs and diagnosing failures: `id`, `scope`, `task`, `state`, `attempts`, `key`, `payload`, `last_error`, and `failed_at`, with their types and meanings.
+The application deletes pending and failed jobs through `jobs` or by a statement of its own ([Delete from SQL](#delete-from-sql)), and must change the table otherwise only through `jobs` and the SQL functions [`enqueue` and `enqueue_items`](enqueue.md#sql-function) and [`retry`](#sql-function), since workers and enqueues rely on the rows that they write.
 
 ## Retry
 
