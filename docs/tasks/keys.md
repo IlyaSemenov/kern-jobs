@@ -1,6 +1,6 @@
 # Deduplication and Debouncing
 
-To keep at most one pending job per entity, such as one search indexing per product, give the jobs a key; to collect the items of many enqueues into one job, see [Batches](#batches).
+To merge repeated enqueues for an entity into one pending job, such as one search indexing per product, give the jobs a key; to collect the items of many enqueues into one job, see [Batches](#batches).
 An enqueue with the key of a pending job of the same task and [scope](./scopes) merges into it instead of adding a job, by `keyMode`:
 
 - `replace`, the default: the pending job takes the new payload and options, such as its delay.
