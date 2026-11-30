@@ -9,7 +9,8 @@ import {
   prepareEnqueueItems,
   prepareEnqueueMany,
 } from "../sql/enqueue"
-import { createJobTable, DEFAULT_SCHEMA_NAME } from "../sql/job-table"
+import { createJobTable, DEFAULT_SCHEMA_NAME, type JobTable } from "../sql/job-table"
+import type { ValuesTarget } from "../sql/statement"
 import { delayRange, isDelay } from "../task/delay"
 import {
   type BatchEnqueueOverrides,
@@ -162,19 +163,20 @@ export interface Jobs {
 export function createJobs(client: JobsClient, options: JobsOptions = {}): Jobs {
   const target = toJobsTarget(client)
   const { schemaName = DEFAULT_SCHEMA_NAME, scope } = options
-  const table = createJobTable(schemaName)
-  return createJobsApi(
-    {
-      // Each payload is serialized before the client factory is called, which an enqueue without a statement never calls.
-      enqueueMany: params => prepareEnqueueMany(table, params)(target),
-      enqueueItems: params => prepareEnqueueItems(table, params)(target),
-      retry: params => retryFailedJob(target(), table, params),
-      delete: params => deleteJob(target(), table, params),
-      deletePending: filter => deletePendingJobs(target(), table, filter),
-      deleteFailed: filter => deleteFailedJobs(target(), table, filter),
-    },
-    scope,
-  )
+  return createJobsApi(createSqlJobStore(target, createJobTable(schemaName)), scope)
+}
+
+/** Creates the store of `createJobs` on the SQL of the core, which runs each statement on the target that `target` returns at the call. */
+export function createSqlJobStore(target: () => ValuesTarget, table: JobTable): JobStore {
+  return {
+    // Each payload is serialized before the client factory is called, which an enqueue without a statement never calls.
+    enqueueMany: params => prepareEnqueueMany(table, params)(target),
+    enqueueItems: params => prepareEnqueueItems(table, params)(target),
+    retry: params => retryFailedJob(target(), table, params),
+    delete: params => deleteJob(target(), table, params),
+    deletePending: filter => deletePendingJobs(target(), table, filter),
+    deleteFailed: filter => deleteFailedJobs(target(), table, filter),
+  }
 }
 
 /**

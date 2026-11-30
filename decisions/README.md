@@ -76,6 +76,7 @@ Measurements come from one machine without network, so they compare designs rath
 
 - [A transferred job is enqueued anew](transfer/re-enqueue.md), with the options of its task, rather than copied with its attempts, key, queue, and priority.
 - [The transfer deletes the jobs it moves and leaves the others](transfer/leave-unavailable-jobs.md), rather than dropping the schema of Graphile Worker or rejecting while it runs a job.
+- [The transfer keeps a pending job that it did not insert](transfer/keep-pending-jobs.md), rather than merging into it as any enqueue does or changing how `keep` merges.
 
 ## Leases
 

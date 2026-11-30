@@ -36,17 +36,27 @@ Each job becomes the enqueues that `map` returns for it, or, when `map` returns 
 - An empty array of `map` deletes the job without an enqueue.
 - An enqueue of `map` runs as `map` gives it: `jobs.enqueue` of its payload or `jobs.enqueueItems` of its items, with its overrides, in its scope.
 - An enqueue that gives a scope to a task that is not scoped rejects with `TypeError`, since the jobs API would give its job the empty scope.
-- The enqueues run through `createJobs` over the database of the target, one jobs API for each scope, one statement for each enqueue.
+- The enqueues run through the jobs API over the database of the target, one for each scope, one statement for each enqueue: `createJobsApi` over the store of `createJobs`, whose enqueue of a job is that of [Pending jobs of kern-jobs](#pending-jobs-of-kern-jobs).
 - The payload is read as text and parsed by `JSON.parse`, so that it does not depend on how the client parses JSON.
+
+## Pending jobs of kern-jobs
+
+An enqueue of a job merges into the pending job of its key only when an earlier enqueue of the same call inserted that job, and otherwise leaves that job unchanged, so that a job of Graphile Worker overwrites no pending job that was in kern-jobs before the call, such as one that the application enqueued after it switched to kern-jobs ([decision](../decisions/transfer/keep-pending-jobs.md)):
+
+- The transfer keeps the payload, run time, queue, attempts, priority, and key mode of a pending job of the key that the call did not insert, from the application or from an earlier call, and the enqueue adds no job; a merge on failure of a running job of the key reads that key mode ([Settlement](settlement.md#fail)).
+- The transfer inserts the job by `enqueueUnlessPending` of the core, which locks a pending job of the key until the transfer commits, and rejects an open batch of the key as an enqueue does ([Enqueue](enqueue.md#a-job-unless-its-key-is-pending)).
+- It remembers the scope, task, and key of each job that it inserted, and merges a later enqueue of that key into it by the mode of the enqueue, so the merges of a key follow the order of the jobs of Graphile Worker within one call; that job is uncommitted, so no one else changes it.
+- The items of a batch task append to the open batch of their key, also one that the transfer did not insert, since an append drops no event.
 
 ## Report
 
-- `created` and `merged` count the results of the enqueues: a job that an enqueue inserted, and a pending job that it merged into, the first job of a batch that took items included.
+- `created`, `merged`, and `kept` count the results of the enqueues: a job that an enqueue inserted; a pending job that the transfer inserted and an enqueue merged into, or an open batch that took items of an enqueue; and a pending job that an enqueue left unchanged.
 - `remaining` counts the jobs of Graphile Worker after the deletes, and `byIdentifier` divides them by identifier into those that `map` skipped, those without attempts and without a lock that is not stale, and the others, unavailable, which Graphile Worker runs, whose queue it runs, or that became visible after the transfer read the jobs.
 
 ## Accepted limitations
 
 - One statement for each enqueue: a transfer of many jobs takes a round trip for each of them.
 - The default enqueue calls `withKey` and `withOptions` of the task twice, to tell a debounced enqueue and to enqueue, so they must return the same for one payload.
-- A job that a later call moves merges into the pending job of its key as any enqueue does, so a `replace` task takes the older payload over one that the application enqueued in kern-jobs, or that an earlier call moved from a newer job of Graphile Worker; the order of the jobs of Graphile Worker holds only within one call.
+- A job that a later call moves leaves the pending job of its key unchanged, also one that an earlier call moved from a job that Graphile Worker got before it; the order of the jobs of Graphile Worker holds only within one call.
+- A pending job that the transfer keeps stays locked until the transfer commits, so no worker claims it meanwhile.
 - The transfer guarantees nothing between Graphile Worker and kern-jobs after it commits: while Graphile Worker still runs jobs or gets new ones, a queue or a key of one does not serialize or merge the jobs of the other.

@@ -1,4 +1,4 @@
-// Enqueue: one upsert by the partial unique index of the open keys, of one job, of many, or of a job in each of many scopes, and the items of a batch task, which the SQL function `enqueue_items` of the schema appends.
+// Enqueue: one upsert by the partial unique index of the open keys, of one job, of many, or of a job in each of many scopes, an insert of a job unless its key is pending, and the items of a batch task, which the SQL function `enqueue_items` of the schema appends.
 // The SQL function `enqueue` of the schema copies the statement of one job, which `enqueue-function.test.ts` compares with it: a change of the run time or the merge of a job needs a new migration that replaces the function.
 
 import { encodePayload, type KeyMode } from "./job"
@@ -77,6 +77,18 @@ export async function enqueue(
     now: o.now,
   })(() => db)
   return result!
+}
+
+/**
+ * Inserts a job as `enqueue` does, unless a pending job of its key that takes new enqueues exists: it leaves that job unchanged, other than locking it until the transaction ends, and resolves to its id with `created: false`.
+ * An open batch of the key makes it raise as `enqueue` does, and change nothing.
+ */
+export async function enqueueUnlessPending(
+  db: ValuesTarget,
+  table: JobTable,
+  o: EnqueueParams,
+): Promise<EnqueueResult> {
+  return insertOne(db, table, o.task, o.scope ?? "", toEnqueueRow(o), o.now ?? null, "keep")
 }
 
 /**
@@ -216,6 +228,9 @@ function insertedRunAt(job: Omit<JobSql, "resetAttempts">, now: string): string 
                else coalesce(${job.runAt}, ${now} + make_interval(secs => ${job.delay})) end`
 }
 
+/** SQL of the conflict with the pending job of the key that takes new enqueues, by the partial unique index of the open keys. */
+const openKeyConflict = `on conflict (scope, task, key) where state = 'pending' and key is not null and not sealed`
+
 /**
  * SQL of the `ON CONFLICT` clause that merges a job into the pending job of its key by the mode of the job, which `excluded.key_mode` gives.
  * A pending batch of the key, which the conflict meets until it is sealed, makes the function `check_merge` of the schema raise, so the statement changes nothing.
@@ -229,7 +244,7 @@ function mergeIntoPendingJob(
   // A debounce event demands `least(now + delay, window_started_at + maxWait)` by its own settings, and `run_at` is the greatest demand of the window and `not_before`, so it never moves backwards within the window, whatever the settings and the commit order of its events.
   // A debounce event over a row of another key mode opens a new window, as the insert does, rather than reading the window and the run time of an enqueue in another mode.
   // Every mode, also `keep`, keeps the higher priority, so no enqueue lowers the priority of a pending job, whatever the order of its events.
-  return `on conflict (scope, task, key) where state = 'pending' and key is not null and not sealed
+  return `${openKeyConflict}
      do update set
        key_mode     = excluded.key_mode,
        payload      = case when excluded.key_mode = 'keep' then j.payload else excluded.payload end,
@@ -249,27 +264,47 @@ function mergeIntoPendingJob(
        max_items    = ${table.schema}.check_merge(j.task, j.key, j.max_items, null)`
 }
 
+/**
+ * SQL of the `ON CONFLICT` clause that leaves the pending job of the key unchanged, but locks it, and rejects an open batch by `check_merge`, as a merge does.
+ * DO UPDATE, unlike DO NOTHING, returns the id of the pending job and runs `check_merge`; it writes the capacity of the row, which `check_merge` returns.
+ */
+function keepPendingJob(table: JobTable): string {
+  return `${openKeyConflict}
+     do update set max_items = ${table.schema}.check_merge(j.task, j.key, j.max_items, null)`
+}
+
 /** SQL of the values of a job that the statements of one job and of a job in each of many scopes read from their parameters. */
 const jobParams: JobSql = {
   mode: "$7::text",
   runAt: "$8::text::timestamptz",
   delay: "$9::text::float8",
   maxWait: "$10::text::float8",
-  resetAttempts: "$12::text::boolean",
+  resetAttempts: "$13::text::boolean",
 }
 
 /**
- * SQL of the insert of a job of the parameters of `toJobParams`, or of its merge into the pending job of its key, in the scope of the SQL expression `scope`: a parameter, or a column of the row source `scopes`, which follows the time of the statement in `FROM`.
+ * SQL of the insert of a job of the parameters of `toJobParams`, which on the conflict with the pending job of its key merges into that job, or leaves it unchanged with `onPending: "keep"`.
+ * The job takes the scope of the SQL expression `scope`: a parameter, or a column of the row source `scopes`, which follows the time of the statement in `FROM`.
  * The statement runs on connections of the application too, whose client may serialize a parameter by its type, so every parameter is cast from text.
  */
-function insertJobSql(table: JobTable, scope: string, scopes = ""): string {
+function insertJobSql(
+  table: JobTable,
+  scope: string,
+  scopes = "",
+  onPending: PendingAction = "merge",
+): string {
   return `insert into ${table.name} as j (task, scope, queue, key, key_mode, payload, run_at, window_started_at, created_at, max_attempts, priority)
-     select $2::text, ${scope}, $4::text, $5::text, $7::text, $6::text::jsonb, ${insertedRunAt(jobParams, "n.t")}, n.t, n.t, $11::text::int, $13::text::smallint
+     select $2::text, ${scope}, $4::text, $5::text, $7::text, $6::text::jsonb, ${insertedRunAt(jobParams, "n.t")}, n.t, n.t, $11::text::int, $12::text::smallint
      from (select ${NOW} as t) n${scopes}
-     ${mergeIntoPendingJob(table, jobParams)}`
+     ${onPending === "merge" ? mergeIntoPendingJob(table, jobParams) : keepPendingJob(table)}`
 }
 
-/** Returns the parameters of the statement of `insertJobSql`: the time, the task, the scope or the scopes, and the values of the job. */
+/** What an insert of a job does with the pending job of its key: merges into it by the mode of the job, or keeps it unchanged. */
+type PendingAction = "merge" | "keep"
+
+/**
+ * Returns the parameters of the statement of `insertJobSql`: the time, the task, the scope or the scopes, and the values of the job, with `reset_attempts`, which only a merge reads, last.
+ */
 function toJobParams(
   now: Date | null,
   task: string,
@@ -288,12 +323,12 @@ function toJobParams(
     row.delay,
     row.max_wait,
     row.max_attempts,
-    row.reset_attempts,
     row.priority,
+    row.reset_attempts,
   ]
 }
 
-/** Inserts one job, or merges it into the pending job of its key, by a statement of its own parameters. */
+/** Inserts one job, or merges it into the pending job of its key or keeps that job by `onPending`, by a statement of its own parameters. */
 async function insertOne(
   db: ValuesTarget,
   table: JobTable,
@@ -301,17 +336,21 @@ async function insertOne(
   scope: string,
   row: EnqueueRow,
   now: Date | null,
+  onPending: PendingAction = "merge",
 ): Promise<EnqueueResult> {
   const values = await queryValues(
     db,
     // `xmax = 0` tells an inserted row from an updated one.
     // The client of the application may rename the columns of the result, so it is one text column.
     labelSql(
-      "enqueue:one",
-      `${insertJobSql(table, "$3::text")}
+      onPending === "merge" ? "enqueue:one" : "enqueue:unless-pending",
+      `${insertJobSql(table, "$3::text", "", onPending)}
      returning json_build_array(j.id::text, j.xmax = 0)::text`,
     ),
-    toJobParams(now, task, scope, row),
+    // PostgreSQL rejects a parameter that the statement does not read, whose type it cannot determine.
+    onPending === "merge"
+      ? toJobParams(now, task, scope, row)
+      : toJobParams(now, task, scope, row).slice(0, -1),
   )
   const [id, created] = JSON.parse(values[0]![0]!) as [string, boolean]
   return { id, created }

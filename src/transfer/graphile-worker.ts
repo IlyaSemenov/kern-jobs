@@ -4,11 +4,22 @@ import { getTargetDatabase, type MigrationTarget } from "kern-migrations"
 import { type Database, identifier, param, sql, type SqlFragment, unsafeSql } from "kern-orm/db"
 import * as t from "kern-orm/types"
 
-import { createJobs, type Jobs } from "../producer/jobs"
-import type { EnqueueResult } from "../sql/enqueue"
-import { checkSchemaName, DEFAULT_SCHEMA_NAME } from "../sql/job-table"
+import { toJobsTarget } from "../producer/client"
+import { createJobsApi, createSqlJobStore, type Jobs, type JobStore } from "../producer/jobs"
+import {
+  enqueue,
+  type EnqueueParams,
+  type EnqueueResult,
+  enqueueUnlessPending,
+} from "../sql/enqueue"
+import {
+  checkSchemaName,
+  createJobTable,
+  DEFAULT_SCHEMA_NAME,
+  type JobTable,
+} from "../sql/job-table"
 import { pauseCondition, quoteIdentifier } from "../sql/postgres"
-import { toStatementLabel } from "../sql/statement"
+import { toStatementLabel, type ValuesTarget } from "../sql/statement"
 import type { BatchEnqueueOverrides, EnqueueOverrides } from "../task/options"
 import { getTaskEnqueueParams } from "../task/options"
 import type { BatchTask, Task, TaskBase } from "../task/task"
@@ -91,8 +102,10 @@ export interface GraphileWorkerTransferCounts {
 export interface GraphileWorkerTransferReport {
   /** Jobs of kern-jobs that the enqueues inserted. */
   created: number
-  /** Enqueues that merged into a pending job of kern-jobs of their key, also one that the transfer inserted. */
+  /** Enqueues that merged into a pending job of kern-jobs of their key that the transfer inserted, and enqueues of items that appended to the open batch of their key. */
   merged: number
+  /** Enqueues that left the pending job of kern-jobs of their key unchanged, since the transfer did not insert it. */
+  kept: number
   /** Jobs left in Graphile Worker. */
   remaining: number
   /** Counts of the jobs of Graphile Worker by their identifier. */
@@ -119,7 +132,9 @@ const isAvailableJob = sql`j.attempts < j.max_attempts and (j.locked_at is null 
  * Moves the pending jobs of Graphile Worker into kern-jobs: enqueues each job in kern-jobs and deletes it from Graphile Worker, in one transaction.
  * It runs on `target`, as `migrateJobs` does: a driver of kern-db, a database of kern-db of the application, or a `Db` of kern-orm; inside a transaction of the database, it commits or rolls back with that transaction.
  * A job of an identifier that `map` does not map transfers to the task of `tasks` with that name, with its payload and its run time, other than to a debounced task, which runs `delay` seconds after the transfer; it rejects a job that it cannot transfer so.
- * The enqueue applies the options of the task, so the job takes its key, queue, priority, and attempts from the task rather than from Graphile Worker, and merges into a pending job of its key.
+ * The enqueue applies the options of the task, so the job takes its key, queue, priority, and attempts from the task rather than from Graphile Worker.
+ * A job merges into the pending job of its key only when an earlier enqueue of the same call inserted that job, so the jobs of Graphile Worker merge in the order of their ids; an enqueue that meets a pending job of its key that the call did not insert, such as one that the application enqueued after it switched to kern-jobs, adds no job and leaves that job unchanged, with its payload, run time, queue, priority, and key mode.
+ * The items of a batch task append to the open batch of their key, as any enqueue of items does.
  * It leaves in Graphile Worker the jobs without attempts, those that Graphile Worker runs or whose queue runs a job, and those that `map` skips, and returns their counts.
  * It does nothing and returns an empty report when the schema of Graphile Worker does not exist, and rejects a schema of a revision it does not support.
  * Any error rolls the transfer back.
@@ -139,7 +154,7 @@ export async function transferGraphileWorkerJobs(
   const tasksByName = indexTasks(tasks)
   const database = getTargetDatabase(target)
   const transfer = new Transfer(database, schemaName)
-  const emptyReport = { created: 0, merged: 0, remaining: 0, byIdentifier: {} }
+  const emptyReport = { created: 0, merged: 0, kept: 0, remaining: 0, byIdentifier: {} }
   // Without the schema, which nothing recreates, a call that an application makes at each start long after the transfer runs one statement, before the transaction of the transfer and the lock; inside a transaction of the application, the statement runs in it.
   if (!(await hasGraphileSchema(database, graphileSchemaName))) return emptyReport
   return await database.transaction(async () => {
@@ -181,40 +196,76 @@ function indexTasks(
 
 /** Enqueues of a transfer, through the jobs API of each scope, and the counts of their results. */
 class Transfer {
-  readonly #database: Database
-  readonly #schemaName: string
+  readonly #target: () => ValuesTarget
+  readonly #table: JobTable
+  readonly #store: JobStore
   readonly #jobsByScope = new Map<string | null, Jobs>()
+  /** Scopes, tasks, and keys of the pending jobs that the transfer inserted, each as a JSON array. */
+  readonly #insertedKeys = new Set<string>()
   created = 0
   merged = 0
+  kept = 0
 
   constructor(database: Database, schemaName: string) {
-    this.#database = database
-    this.#schemaName = schemaName
+    this.#target = toJobsTarget(database)
+    this.#table = createJobTable(schemaName)
+    this.#store = {
+      ...createSqlJobStore(this.#target, this.#table),
+      enqueueMany: async ({ task, scope, jobs }) => {
+        const results: EnqueueResult[] = []
+        for (const job of jobs) results.push(await this.#enqueueJob({ ...job, task, scope }))
+        return results
+      },
+    }
   }
 
   /** Enqueues a target in the transaction of the transfer and counts its results. */
   async enqueue(target: GraphileWorkerJobTarget): Promise<void> {
-    // The jobs API gives the job of a task that is not scoped the empty scope whatever the scope of `createJobs`, which would drop the scope of the target.
+    // The jobs API gives the job of a task that is not scoped the empty scope whatever the scope of the jobs API, which would drop the scope of the target.
     if (target.scope !== undefined && !target.task.scoped) {
       throw new TypeError(
         `map gave a scope to task ${target.task.name}, which is not scoped: define it with scoped: true, or omit the scope`,
       )
     }
     const jobs = this.#jobsOf(target.scope ?? null)
-    const results: EnqueueResult[] =
-      "items" in target
-        ? await jobs.enqueueItems(target.task, target.items, target.overrides)
-        : [await jobs.enqueue(target.task, target.payload, target.overrides)]
-    for (const { created } of results) {
+    if (!("items" in target)) {
+      await jobs.enqueue(target.task, target.payload, target.overrides)
+      return
+    }
+    for (const { created } of await jobs.enqueueItems(
+      target.task,
+      target.items,
+      target.overrides,
+    )) {
       if (created) this.created++
       else this.merged++
     }
   }
 
+  /**
+   * Enqueues a job and counts its result: it merges the job into the pending job of its key that the transfer inserted, or inserts it unless its key has a pending job, which it keeps.
+   */
+  async #enqueueJob(job: EnqueueParams & { scope: string }): Promise<EnqueueResult> {
+    const key = job.key == null ? null : JSON.stringify([job.scope, job.task, job.key])
+    // The pending job that the transfer inserted is uncommitted, so it is still the pending job of its key, which no one else has changed.
+    if (key !== null && this.#insertedKeys.has(key)) {
+      const result = await enqueue(this.#target(), this.#table, job)
+      this.merged++
+      return result
+    }
+    const result = await enqueueUnlessPending(this.#target(), this.#table, job)
+    if (!result.created) this.kept++
+    else {
+      this.created++
+      if (key !== null) this.#insertedKeys.add(key)
+    }
+    return result
+  }
+
   #jobsOf(scope: string | null): Jobs {
     let jobs = this.#jobsByScope.get(scope)
     if (!jobs) {
-      jobs = createJobs(this.#database, { schemaName: this.#schemaName, scope })
+      jobs = createJobsApi(this.#store, scope)
       this.#jobsByScope.set(scope, jobs)
     }
     return jobs
@@ -401,6 +452,7 @@ async function createReport(
   return {
     created: transfer.created,
     merged: transfer.merged,
+    kept: transfer.kept,
     remaining,
     byIdentifier: Object.fromEntries(byIdentifier),
   }

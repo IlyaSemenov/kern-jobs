@@ -7,15 +7,20 @@ import { runMigrations as runMigrations016 } from "graphile-worker-0.16"
 import { createDatabase, type Database, type Driver, identifier, queryOn } from "kern-orm/db"
 import { getBackendPid, waitForLock, waitForLockedStatement } from "kern-orm/testing"
 
+import { createJobs } from "../producer/jobs"
+import type { KeyMode } from "../sql/job"
 import { defineTask } from "../task/task"
 import {
   createTestSchema,
   databaseUrl,
   getStatementLabel,
   jobs as jobRows,
+  only,
   pauseAt,
   type TestSchema,
 } from "../test-harness/database"
+import { claimPlain } from "../worker/db/claim"
+import { fail } from "../worker/db/settlement"
 import * as t from "../worker/db/types"
 
 import {
@@ -76,6 +81,11 @@ async function graphileIds(): Promise<string[]> {
   )
 }
 
+/** Returns the jobs API of the application on the job table of the test. */
+function appJobs(scope?: string) {
+  return createJobs(test_.database, { schemaName: test_.name, scope })
+}
+
 /** Transfers the jobs of the schemas of the test on `database`, the database of the test by default. */
 async function transfer(
   options: Omit<TransferGraphileWorkerJobsOptions, "schemaName" | "graphileSchemaName">,
@@ -114,6 +124,7 @@ describe.each([
     expect(await transfer({ tasks: [sendEmail] })).toEqual({
       created: 1,
       merged: 0,
+      kept: 0,
       remaining: 0,
       byIdentifier: { "email.send": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 } },
     })
@@ -135,7 +146,7 @@ describe("on Graphile Worker 0.18", () => {
   })
 
   describe("default mapping", () => {
-    test("takes the key, queue, priority, and attempts from the task rather than from Graphile Worker", async () => {
+    test("takes the key, queue, priority, and attempts from the task and the run time from Graphile Worker", async () => {
       const task = defineTask("email.send", {
         queue: "mail",
         priority: 3,
@@ -143,16 +154,24 @@ describe("on Graphile Worker 0.18", () => {
       })
         .withPayload<{ to: string }>()
         .withKey(payload => `to:${payload.to}`)
+      const runAt = new Date("2100-01-01T00:00:00.000Z")
       await addJob(
         "email.send",
         { to: "ann" },
-        { queue: "other", key: "k", priority: -5, maxAttempts: 9 },
+        { queue: "other", key: "k", priority: -5, maxAttempts: 9, runAt },
       )
 
       await transfer({ tasks: [task] })
 
       expect(await jobRows(test_.conn.query)).toMatchObject([
-        { key: "to:ann", queue: "mail", priority: 3, maxAttempts: 4, attempts: 0 },
+        {
+          key: "to:ann",
+          queue: "mail",
+          priority: 3,
+          maxAttempts: 4,
+          attempts: 0,
+          runAt: runAt.getTime(),
+        },
       ])
     })
 
@@ -179,7 +198,7 @@ describe("on Graphile Worker 0.18", () => {
 
       const report = await transfer({ tasks: [task] })
 
-      expect(report).toMatchObject({ created: 1, merged: 1 })
+      expect(report).toMatchObject({ created: 1, merged: 1, kept: 0 })
       expect(await jobRows(test_.conn.query)).toMatchObject([{ payload: { to: "bob" } }])
     })
 
@@ -207,6 +226,137 @@ describe("on Graphile Worker 0.18", () => {
       await expect(transfer({ tasks: [sendEmail, sendEmail] }, null as never)).rejects.toThrow(
         new TypeError("tasks has two tasks named email.send"),
       )
+    })
+  })
+
+  describe("pending jobs of kern-jobs", () => {
+    /** Task of a reminder of a deadline, whose key is its subject. */
+    function defineReminder(keyMode: KeyMode = "replace") {
+      return defineTask(
+        "reminder.send",
+        keyMode === "debounce" ? { keyMode, delay: 5, maxWait: 60 } : { keyMode, priority: 3 },
+      )
+        .withPayload<{ id: string; deadline: string }>()
+        .withKey(payload => `subject:${payload.id}`)
+    }
+
+    for (const keyMode of ["replace", "keep", "debounce"] as const) {
+      test(`leaves a pending job of the key that it did not insert unchanged, of a ${keyMode} task`, async () => {
+        const reminder = defineReminder(keyMode)
+        await appJobs().enqueue(
+          reminder,
+          { id: "1", deadline: "latest" },
+          keyMode === "debounce"
+            ? { priority: -1 }
+            : { runAt: new Date("2100-01-01T00:00:00.000Z"), priority: -1 },
+        )
+        const before = await jobRows(test_.conn.query)
+        await addJob(
+          "reminder.send",
+          { id: "1", deadline: "stale" },
+          { runAt: new Date("2099-01-01T00:00:00.000Z") },
+        )
+
+        expect(await transfer({ tasks: [reminder] })).toMatchObject({
+          created: 0,
+          merged: 0,
+          kept: 1,
+          remaining: 0,
+        })
+        expect(await jobRows(test_.conn.query)).toEqual(before)
+      })
+    }
+
+    test("a keep override leaves the pending job that supersedes a failed claim", async () => {
+      const reminder = defineReminder()
+      await appJobs().enqueue(reminder, { id: "1", deadline: "first" })
+      const claim = only(
+        await claimPlain(test_.conn.query, {
+          level: 3,
+          worker: "w1",
+          tasks: ["reminder.send"],
+          limit: 1,
+        }),
+      )
+      const runAt = new Date("2100-01-01T00:00:00.000Z")
+      await appJobs().enqueue(reminder, { id: "1", deadline: "latest" }, { runAt })
+      await addJob(
+        "reminder.send",
+        { id: "1", deadline: "stale" },
+        { runAt: new Date("2099-01-01T00:00:00.000Z") },
+      )
+
+      expect(
+        await transfer({
+          tasks: [],
+          map: job => ({ task: reminder, payload: job.payload, overrides: { keyMode: "keep" } }),
+        }),
+      ).toMatchObject({ created: 0, kept: 1 })
+      expect(await fail(test_.db, claim, { error: "boom", backoff: 30 })).toBe("superseded")
+      expect(await jobRows(test_.conn.query)).toMatchObject([
+        {
+          state: "pending",
+          payload: { id: "1", deadline: "latest" },
+          runAt: runAt.getTime(),
+          keyMode: "replace",
+        },
+      ])
+    })
+
+    test("tracks the inserted keys separately by scope and task", async () => {
+      const remind = defineTask("reminder.send", { scoped: true, key: true }).withPayload<{
+        deadline: string
+      }>()
+      const notify = defineTask("reminder.notify", { scoped: true, key: true }).withPayload<{
+        deadline: string
+      }>()
+      await appJobs("acme").enqueue(remind, { deadline: "latest" })
+      await appJobs("other").enqueue(notify, { deadline: "latest" })
+      const existing = await jobRows(test_.conn.query)
+      await addJob("reminder.send", { deadline: "stale" })
+
+      const report = await transfer({
+        tasks: [],
+        map: job => [
+          { task: remind, payload: job.payload, scope: "other" },
+          { task: remind, payload: job.payload, scope: "acme" },
+          { task: notify, payload: job.payload, scope: "other" },
+        ],
+      })
+
+      expect(report).toMatchObject({ created: 1, merged: 0, kept: 2 })
+      const rows = await jobRows(test_.conn.query)
+      expect(rows.filter(row => existing.some(e => e.id === row.id))).toEqual(existing)
+      expect(rows.filter(row => !existing.some(e => e.id === row.id))).toMatchObject([
+        { task: "reminder.send", scope: "other", payload: { deadline: "stale" } },
+      ])
+    })
+
+    test("leaves the pending job of the key that an earlier transfer inserted unchanged", async () => {
+      const reminder = defineReminder()
+      await addJob("reminder.send", { id: "1", deadline: "first" })
+      await transfer({ tasks: [reminder] })
+      const before = await jobRows(test_.conn.query)
+      await addJob("reminder.send", { id: "1", deadline: "second" })
+
+      expect(await transfer({ tasks: [reminder] })).toMatchObject({ created: 0, kept: 1 })
+      expect(await jobRows(test_.conn.query)).toEqual(before)
+    })
+
+    test("appends items to the open batch of their key that the application enqueued", async () => {
+      const reindex = defineTask("search.reindex", { key: true }).withBatchPayload<string>({
+        maxItems: 10,
+      })
+      await appJobs().enqueueItems(reindex, ["1"])
+      await addJob("search.reindex", { ids: ["2", "3"] })
+
+      const report = await transfer({
+        tasks: [],
+        map: job => ({ task: reindex, items: (job.payload as { ids: string[] }).ids }),
+      })
+
+      expect(report).toMatchObject({ created: 0, merged: 1, kept: 0 })
+      expect(await jobRows(test_.conn.query)).toMatchObject([{ payload: ["1", "2", "3"] }])
     })
   })
 
@@ -244,6 +394,7 @@ describe("on Graphile Worker 0.18", () => {
       expect(report).toEqual({
         created: 3,
         merged: 0,
+        kept: 0,
         remaining: 1,
         byIdentifier: {
           "legacy.cron": { transferred: 0, skipped: 1, exhausted: 0, unavailable: 0 },
@@ -466,6 +617,7 @@ describe("on Graphile Worker 0.18", () => {
       expect(await transfer({ tasks: [sendEmail] })).toEqual({
         created: 0,
         merged: 0,
+        kept: 0,
         remaining: 0,
         byIdentifier: {},
       })
@@ -497,7 +649,13 @@ describe("on Graphile Worker 0.18", () => {
       }
       await first
       expect(firstReport).toMatchObject({ created: 1, remaining: 0 })
-      expect(await second).toEqual({ created: 0, merged: 0, remaining: 0, byIdentifier: {} })
+      expect(await second).toEqual({
+        created: 0,
+        merged: 0,
+        kept: 0,
+        remaining: 0,
+        byIdentifier: {},
+      })
       expect(await jobRows(test_.conn.query)).toHaveLength(1)
     })
 
@@ -537,6 +695,7 @@ describe("on Graphile Worker 0.18", () => {
         {
           created: 0,
           merged: 0,
+          kept: 0,
           remaining: 0,
           byIdentifier: {},
         },

@@ -49,6 +49,13 @@ Keys are unique per scope and task ([decision](../decisions/enqueue/key-per-task
   Its callers pass sorted scopes, so that two of them never lock overlapping scopes in different orders; a transaction of the application that enqueues the key in several scopes in another order can still deadlock with it.
 - The items of a batch task have no such statement, since [`enqueue_items`](#batches) takes the advisory lock of its key in each scope until the transaction ends ([Schedules](schedules.md#scopes)).
 
+## A job unless its key is pending
+
+`enqueueUnlessPending` of the core inserts a job by the statement of one job, as an enqueue does, but leaves a pending job of its key unchanged and returns its id with `created` false, for the [transfer](transfer.md#pending-jobs-of-kern-jobs).
+
+- Its `ON CONFLICT DO UPDATE` sets only `max_items` to the value of `check_merge`, the capacity of the row, so it raises `55000` for an open batch of the key, as a merge does, and locks the row until the transaction ends; `DO NOTHING` would return no id.
+- The SQL function `enqueue` has no copy of it.
+
 ## Batches
 
 A batch is a job of a batch task, whose payload is an array of items that the enqueues of its key append, which `max_items` of the row bounds ([decision](../decisions/enqueue/batch-function.md)).

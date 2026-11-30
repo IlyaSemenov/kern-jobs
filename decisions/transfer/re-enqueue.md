@@ -8,7 +8,7 @@ await transferGraphileWorkerJobs(driver, { tasks: [sendEmailTask] })
 ```
 
 The enqueue keeps every invariant of a pending job, such as one pending job of a key and the window of a debounced key, and gives the job the key, queue, priority, and attempts that the application defines for the task in kern-jobs, which the workers of kern-jobs follow from then on.
-A job whose key is already pending merges into that job as any enqueue does.
+A job whose key is already pending merges into that job only when an earlier enqueue of the same call inserted it, and the items of a batch task append to the open batch of their key ([decision](keep-pending-jobs.md)).
 
 ## Copying the job
 

@@ -48,7 +48,7 @@ Follow these steps:
 1. Stop the workers of Graphile Worker, including its crontab: a worker that still runs would run the old jobs while kern-jobs runs the new ones.
    If several jobs of Graphile Worker can merge into one pending job of kern-jobs, stop the old version of your application from adding those jobs.
    Wait for the locks of those jobs and of their queues to expire, or unlock them.
-   Transfer them in one call before the new version of your application starts enqueueing them.
+   Transfer them in one call, since a later call keeps the job that an earlier one transferred while it is pending.
 2. Deploy the application with kern-jobs, which calls `transferGraphileWorkerJobs` before its workers start.
 3. Check the [jobs that stay in Graphile Worker](#jobs-that-stay-in-graphile-worker) in the report, and keep calling the function at each deploy until no identifier has `unavailable` jobs.
 4. Drop the schema of Graphile Worker once you no longer need the jobs that stay in it, judging by a report of a call after the old version of your application stopped adding jobs to it.
@@ -57,13 +57,17 @@ Calling the function again transfers only the jobs that are still waiting, but r
 
 ### What a transferred job gets
 
-The transfer enqueues each job as `jobs.enqueue` does, so the job follows the definition of its task rather than its options in Graphile Worker:
+A transferred job follows the definition of its task in kern-jobs rather than its options in Graphile Worker:
 
 - It takes the key, the queue, the priority, and `maxAttempts` of the task.
 - A new job gets a full budget of attempts, also one that already failed some attempts in Graphile Worker.
-- A job with the key of a pending job merges into it, as any enqueue does, so several jobs of Graphile Worker can become one.
+- A job whose key has a pending job that the same call inserted merges into it, as its enqueue would, so jobs of Graphile Worker that one call transfers to one key of kern-jobs become one.
   The jobs transfer in the order of their ids in Graphile Worker, in which it first added them, since a job that it replaces by its job key keeps its id; so the payload that a `keyMode: "replace"` task keeps is that of the job added last, which need not be the latest event.
+- A job whose key has a pending job that the call did not insert, such as one that your application enqueued after the switch, adds no job and leaves that job as it is, with its payload, run time, priority, and [key mode](../tasks/keys#while-a-job-of-the-key-runs).
+- The items of a [batch task](../tasks/keys#batches) append to the pending job of their key, also one that your application enqueued.
 - A job of a [debounced](../tasks/keys#debounce) task runs `delay` seconds after the transfer rather than at its run time in Graphile Worker, which can be earlier or later.
+
+The report counts the results of the enqueues: `created` jobs, enqueues `merged` into a job that the call created or into a batch, and enqueues that `kept` a pending job that already existed as it was.
 
 ### Map jobs to other tasks
 
@@ -106,5 +110,5 @@ The report counts the jobs of each identifier in `byIdentifier`: the `transferre
 A queue whose job Graphile Worker runs keeps its other jobs too, so that kern-jobs does not run them at the same time.
 A job that Graphile Worker was running when its worker stopped stays locked for 4 hours, unless you unlock it with `graphile_worker.force_unlock_workers`, and so do the other jobs of its queue.
 
-A job that a later call transfers merges into the pending job of its key in kern-jobs, as any enqueue does, so a pending job of a `keyMode: "replace"` task takes the older payload and run time of Graphile Worker, also when your application enqueued it or an earlier call transferred a newer job of Graphile Worker into it.
+A job that a later call transfers, other than the items of a batch task, leaves a pending job of its key in kern-jobs as it is, even one that an earlier call transferred from an older job of Graphile Worker.
 The transfer protects only the jobs that it moves: while Graphile Worker still runs jobs or gets new ones, the two queues run their jobs independently, without the order of a queue or the merges of a key between them.

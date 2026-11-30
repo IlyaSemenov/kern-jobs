@@ -1,4 +1,4 @@
-// Enqueue: key modes, a job in each of many scopes, the uniqueness of pending keys under concurrent producers, events during `active`, the pending row held by an uncommitted enqueue, and trailing-edge debounce with maxWait on virtual time.
+// Enqueue: key modes, an insert unless the key is pending, a job in each of many scopes, the uniqueness of pending keys under concurrent producers, events during `active`, the pending row held by an uncommitted enqueue, and trailing-edge debounce with maxWait on virtual time.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
@@ -30,6 +30,7 @@ import {
   type EnqueueItemsParams,
   enqueueMany,
   type EnqueueParams,
+  enqueueUnlessPending,
 } from "./enqueue"
 import type { KeyMode } from "./job"
 import { toStatementLabel, type ValuesTarget } from "./statement"
@@ -196,6 +197,66 @@ describe("key modes with an existing pending job", () => {
       now: T(0),
     })
     expect(await jobs(testSchema.conn.query)).toHaveLength(3)
+  })
+})
+
+describe("enqueueUnlessPending", () => {
+  test("leaves the pending job of its key unchanged and resolves to its id, and inserts a job of a key without one", async () => {
+    const pending = await enqueue(testSchema.conn, testSchema.table, {
+      task: "t",
+      key: "k",
+      queue: "current",
+      payload: 1,
+      runAt: T(5),
+      maxAttempts: 3,
+      priority: 1,
+      now: T(0),
+    })
+    await testSchema.conn.query`update ${schema.job} set attempts = 2`
+    const before = await jobs(testSchema.conn.query)
+    const other = {
+      task: "t",
+      queue: "legacy",
+      payload: 2,
+      runAt: T(1),
+      maxAttempts: 9,
+      priority: 9,
+      mode: "keep",
+      resetAttempts: true,
+      now: T(1),
+    } as const
+
+    expect(
+      await enqueueUnlessPending(testSchema.conn, testSchema.table, { ...other, key: "k" }),
+    ).toEqual({ id: pending.id, created: false })
+    expect(await jobs(testSchema.conn.query)).toEqual(before)
+
+    const inserted = await enqueueUnlessPending(testSchema.conn, testSchema.table, {
+      ...other,
+      key: "k2",
+    })
+    expect(inserted.created).toBe(true)
+    expect((await jobs(testSchema.conn.query)).find(row => row.id === inserted.id)).toMatchObject({
+      key: "k2",
+      keyMode: "keep",
+      payload: 2,
+      runAt: T(1).getTime(),
+      priority: 9,
+    })
+  })
+
+  test("locks the pending job of its key until the transaction ends", async () => {
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "k", now: T(0) })
+    const producer = await testSchema.connect()
+    await producer.query`begin`
+    await enqueueUnlessPending(producer, testSchema.table, { task: "t", key: "k", now: T(1) })
+    expect(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(5) }),
+    ).toEqual([])
+    await producer.query`commit`
+    expect(
+      await claimPlain(testSchema.conn.query, { level: 0, ...W, limit: 1, now: T(5) }),
+    ).toHaveLength(1)
   })
 })
 
@@ -769,6 +830,15 @@ describe("batches", () => {
       [
         () => enqueue(testSchema.conn, testSchema.table, { task: "t", key: "batch", payload: [3] }),
         "The pending job of key 'batch' of task t is a batch",
+      ],
+      [
+        () =>
+          enqueueUnlessPending(testSchema.conn, testSchema.table, {
+            task: "t",
+            key: "batch",
+            payload: [3],
+          }),
+        "is a batch",
       ],
       [
         () =>

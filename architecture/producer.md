@@ -1,7 +1,7 @@
 # Producer
 
 An application defines its tasks with `defineTask` and enqueues their jobs with `jobs.enqueue`, `jobs.enqueueMany`, or `jobs.enqueueItems` of `createJobs`, through its own database client, through which `jobs` also retries and deletes jobs ([Administration](administration.md)).
-`createJobs` builds the jobs API with `createJobsApi` of `producer/jobs.ts`, which merges and checks the options, checks the arguments, and resolves the scope of each call, over a store that runs enqueue and administration statements on the application client; the [test double](testing.md) builds it over a store in memory.
+`createJobs` builds the jobs API with `createJobsApi` of `producer/jobs.ts`, which merges and checks the options, checks the arguments, and resolves the scope of each call, over a store, created by `createSqlJobStore`, that runs enqueue and administration statements on the application client; the [test double](testing.md) builds it over a store in memory, and the [transfer](transfer.md#pending-jobs-of-kern-jobs) over the SQL store with an enqueue of its own.
 
 ## Task definitions
 

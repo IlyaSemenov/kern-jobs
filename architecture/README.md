@@ -63,7 +63,7 @@ Module paths are relative to `src/`.
 
 - [Data model](data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
 - [Migrations](migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
-- [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
+- [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, a job unless its key is pending, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
 - [Producer](producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.
 - [Schedules](schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors in the table `schedule`, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
 - [Administration](administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`.

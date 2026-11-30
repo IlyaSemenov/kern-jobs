@@ -26,6 +26,7 @@ export type StatementOperation =
   | "enqueue:many"
   | "enqueue:items"
   | "enqueue:scopes"
+  | "enqueue:unless-pending"
   | "admin:retry-failed"
   | "admin:delete-job"
   | "admin:delete-pending"
