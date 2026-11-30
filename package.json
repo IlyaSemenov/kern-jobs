@@ -55,7 +55,7 @@
     "@tsconfig/bun": "^1.0.11",
     "@types/bun": "^1.4.4",
     "@types/pg": "^8.23.1",
-    "changesets-release": "^2.1.1",
+    "changesets-release": "^2.4.0",
     "graphile-worker": "0.18.0",
     "graphile-worker-0.16": "npm:graphile-worker@0.16.6",
     "orchid-orm": "^1.78.47",
