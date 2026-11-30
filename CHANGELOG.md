@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.9.0
+
+### Minor Changes
+
+- 978195f: Add `transferGraphileWorkerJobs` of `kern-jobs/transfer/graphile-worker`, which moves the pending jobs of Graphile Worker into kern-jobs.
+
 ## 0.8.1
 
 ### Patch Changes
