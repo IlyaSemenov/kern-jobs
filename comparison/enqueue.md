@@ -18,3 +18,5 @@
 The SQL function `enqueue` of the schema enqueues a job with the options and the key modes of an enqueue, such as from a migration of the application, and returns its id and whether it inserted the job rather than merged it into the pending job of its key.
 
 - Graphile Worker, same: the SQL function `graphile_worker.add_job` enqueues a job with its options, and its `addJob` calls that function too ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/sql-add-job.md)).
+- pg-boss, differs: it has no SQL function to enqueue a job, and its documentation describes an `INSERT` into the job table, which leaves out the policy of the queue and the notification of workers unless the statement adds them ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/sql/job-table.md?plain=1#L1-L35), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L3166)).
+- BullMQ, lacks: on PostgreSQL, its operations are SQL functions, such as `add_job`, which its documentation names as an implementation detail rather than an API ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/architecture.md?plain=1#L39)).

@@ -38,7 +38,7 @@ Ideas that wait for an application that needs them, or that are not planned.
 - [Group concurrency and batches](group-concurrency-and-batches.md): several active jobs per scope or queue, and batch handlers.
 - [Job dependencies and workflows](job-dependencies-and-workflows.md): jobs that wait for other jobs.
 - [Dashboard](dashboard.md): a user interface over administration.
-- [Schedule extensions](schedule-extensions.md): time zones, recurrence rules, bounded multi-occurrence recovery, cheaper checks, lag monitoring, and scoped batch tasks.
+- [Schedule extensions](schedule-extensions.md): time zones, recurrence rules, schedules added at run time, bounded multi-occurrence recovery, cheaper checks, lag monitoring, and scoped batch tasks.
 - [Slots reserved by priority](slots-reserved-by-priority.md): slots that only urgent jobs take.
 - [Priority within a queue](priority-within-a-queue.md): a shorter wait of an urgent job behind the background jobs of its queue, which still run one at a time.
 - [Transfer from pg-boss](transfer-from-pg-boss.md): moving the pending jobs of pg-boss into kern-jobs, as from Graphile Worker.

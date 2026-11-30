@@ -19,3 +19,8 @@ It can [schedule a task](../docs/operations/managing-jobs.md#delete-old-failed-j
 - What a completed job keeps until its retention ends, and from when its retention counts: complete deletes the row, and the table has neither a completed state nor a time of completion.
 - Whether the delete needs an index of failed rows by `failed_at`, which the table lacks, since a frequent round scans the table.
 - What the worker reports for a failed round, and how stopping ends it.
+
+## Other projects
+
+- pg-boss deletes completed, failed, and cancelled jobs `deleteAfterSeconds` after they end, 7 days by default, and pending jobs after `retentionSeconds` ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/queues.md?plain=1#L148-L158)).
+- BullMQ deletes a finished job by `removeOnComplete` and `removeOnFail`, by count or age, as each job finishes ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/queues/auto-removal-of-jobs.md?plain=1#L5-L30)).

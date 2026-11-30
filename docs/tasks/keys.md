@@ -45,6 +45,26 @@ These limits hold for a series whose enqueues pass the same `delay` and `maxWait
 To run the pending job sooner, enqueue it with `keyMode: "replace"`, which sets the run time of that enqueue.
 An enqueue in another mode, `replace` or `keep`, ends the series, and the next `debounce` enqueue starts a new one.
 
+## Throttle
+
+To merge the enqueues of a key within a period into one job, such as to refresh the statistics of a tenant at most once a minute however often its data changes, give the task `keyMode: "keep"` and the period as `delay`:
+
+```ts
+export const refreshStatsTask = defineTask("stats.refresh", {
+  scoped: true,
+  key: true,
+  keyMode: "keep",
+  delay: 60,
+})
+```
+
+The first enqueue adds a job due `delay` seconds later.
+Later enqueues before the job starts merge into it, which keeps its run time and the payload of the first enqueue.
+An enqueue after the job starts adds the next job, due `delay` seconds after that enqueue.
+To run the payload of the latest enqueue instead, use `keyMode: "debounce"` with `maxWait` equal to `delay`.
+
+When the running job fails with attempts left, it merges with the next job by the mode of the latest enqueue of the next job, as [While a job of the key runs](#while-a-job-of-the-key-runs) describes: with `keep`, the failed job runs again after its backoff in place of the next job.
+
 ## Batches
 
 To collect the items of many enqueues into one job, such as the ids of posts to publish through an API that takes up to 100 posts in a request, define a batch task with `withBatchPayload`, the type of one item, and `maxItems`, and enqueue its items with `jobs.enqueueItems`:

@@ -24,6 +24,7 @@ export const syncAccountTask = defineTask("accounts.sync", { lease: 300 }).withP
 ```
 
 A handler can run longer than its lease, since the worker keeps extending it.
+A worker that cannot extend the lease, such as after it lost the database for longer than the lease, loses the job: it [aborts](./handlers#stop-long-handlers) the handler, and can no longer complete or fail the job, which another worker may run.
 
 ## Return the jobs of a restarted worker at once
 

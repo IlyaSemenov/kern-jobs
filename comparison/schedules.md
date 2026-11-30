@@ -5,9 +5,10 @@
 kern-jobs evaluates the current UTC minute, including at first registration, and can enqueue one job if any matching minute was missed within the configured window.
 A current occurrence consumes that single enqueue.
 
-- Graphile Worker differs: its regular loop rounds startup forward to the next minute, and bounded backfill queues each eligible missed occurrence of a known schedule ([source](https://github.com/graphile/worker/blob/v0.18.0/src/cron.ts#L365-L389), [backfill](https://github.com/graphile/worker/blob/v0.18.0/website/docs/cron.md#limiting-backfill)).
+- Graphile Worker differs: its regular loop rounds startup forward to the next minute, and bounded backfill queues each eligible missed occurrence of a known schedule ([source](https://github.com/graphile/worker/blob/v0.18.0/src/cron.ts#L409-L413), [source](https://github.com/graphile/worker/blob/v0.18.0/src/cron.ts#L55-L76), [backfill](https://github.com/graphile/worker/blob/v0.18.0/website/docs/cron.md#limiting-backfill)).
 - pg-boss differs: it sends cron and RRULE occurrences due in the preceding 60 seconds.
   After downtime, the default `missed: 'skip'` skips earlier occurrences, and `missed: 'once'` can send one catch-up job alongside a currently due one ([scheduling](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/scheduling.md#catch-up-after-an-outage)).
+- BullMQ differs: a job scheduler keeps the delayed job of its next occurrence, which runs late once after downtime, and computes the occurrence after it from the current time, so it enqueues none of the occurrences missed in between ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/classes/job-scheduler.ts#L186-L203), [source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0002_functions.sql#L2164-L2190)).
 
 ## A recurring job for each tenant
 

@@ -46,8 +46,6 @@ When changing a project's version, recheck all its comparison items against the 
 
 Scenarios worth comparing that the topics do not cover yet:
 
-- Throttling: at most one job of a key per period, as `preserve_run_at` of Graphile Worker and `sendThrottled` of pg-boss.
-- At most one running job per key without a queue, as the `singleton` policy of pg-boss.
 - The delay from an enqueue to the start of its job, with polling and with LISTEN/NOTIFY.
 - Claiming from many queues at once under load.
 
@@ -64,5 +62,5 @@ Scenarios worth comparing that the topics do not cover yet:
 - Do not link comparison/ back to architecture/.
 - Also record a scenario that another project fails while kern-jobs covers it in a comment of the test that checks the scenario, such as `// Graphile Worker ran jobs of one queue concurrently: <issue URL>`.
 - Keep a capability that another project has and kern-jobs lacks, such as `key_strict_fifo` of pg-boss, in the item of [backlog/](../backlog/README.md) that would add it, and move it here when the item is deleted.
-- Update [docs/comparison.md](../docs/comparison.md), a summary of comparison/ for choosing a queue, when a record that it summarizes changes; it gives the reviewed versions and review date and a link to the evidence of each claim about another project.
+- Update the matrix of [docs/comparison.md](../docs/comparison.md), whose rows `docs/.vitepress/comparison/jobs.ts` defines, when a record that a row links changes, as [user documentation](../development/user-documentation.md#site) describes.
 - Add a scenario worth comparing that the topics do not cover yet to [Scenarios to compare](#scenarios-to-compare).

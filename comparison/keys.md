@@ -5,8 +5,10 @@
 A key of a task that is not a batch task keeps at most one pending job, also one that waits for a retry, and an event while the job of the key runs becomes the next pending job.
 
 - Graphile Worker, same: an event while the job of its key runs adds a new job, and an event while it waits for a retry updates it ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md#job_key_mode)).
-- pg-boss, lacks: no queue policy keeps one job of a key that waits to run or for a retry while letting an event during a running job add the next one.
-  `short` and `stately` add a second job beside the one that waits for a retry, so both run; `exclusive` resolves `send` with `null` while the job of the key runs or waits for a retry, so no job starts after an event during a run ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/queues.md?plain=1#L36-L43), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1363-L1371), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1407)).
+- pg-boss, differs: `upsert` with a `singletonKey` updates the pending job of the key, also one that waits for a retry, and adds a new job while the job of the key runs ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L310-L323), [test](https://github.com/timgit/pg-boss/blob/12.38.1/test/upsertTest.ts#L96-L139)), but a `send` with the key still adds a job beside it under the policies `standard`, `singleton`, and `key_strict_fifo` ([test](https://github.com/timgit/pg-boss/blob/12.38.1/test/upsertTest.ts#L188-L197)).
+  No queue policy of `send` does the same: `short` and `stately` add a second job beside the one that waits for a retry, so both run; `exclusive` resolves `send` with `null` while the job of the key runs or waits for a retry, so no job starts after an event during a run ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/queues.md?plain=1#L36-L43), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1363-L1371), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1407)).
+- BullMQ, differs: on PostgreSQL, an add with the `deduplication` id of a job that waits or runs is dropped, and with `keepLastIfActive`, an add while the job runs is kept, the latest one alone, and becomes a new job when the running job ends ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/jobs/deduplication.md?plain=1#L661-L672), [source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0002_functions.sql#L2627-L2652)).
+  A job that waits for a retry is delayed, so an add of its id is dropped, or with `replace`, replaces it by a new job ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0006_dedup_reschedule.sql#L39-L69)).
 
 ## A failure of the running job after an event of its key
 
@@ -21,12 +23,17 @@ A job that fails for good, such as by `TerminalError`, is recorded as failed wit
 `replace` keeps the attempts of the pending job, also of one that waits for a retry.
 
 - Graphile Worker, differs: `replace` resets the attempts to 0 ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md#job_key_mode)).
+- pg-boss, same: `upsert` updates the pending job of the key without changing its count of retries ([source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L4187-L4250)).
+- BullMQ, differs: on PostgreSQL, `replace` deletes the delayed job of the id and adds a new job, which starts its attempts again ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0006_dedup_reschedule.sql#L43-L56)).
 
 ## Keys and queues of tenants
 
 A task defined with `scoped: true` takes the scope of each job from `createJobs`, such as the tenant of the current request, and its keys merge and its queues serialize only the jobs of their scope.
 
-- graphile-worker-tasks 2.5.0, differs: a definition of a tenant task, which the application wraps, stores the tenant of the context in the payload and prefixes the key and the queue with it, and its handler runs in the context of the tenant ([docs](https://github.com/IlyaSemenov/graphile-worker-tasks/blob/v2.5.0/README.md#wrapping-tasks)).
+- graphile-worker-tasks, differs: a definition of a tenant task, which the application wraps, stores the tenant of the context in the payload and prefixes the key and the queue with it, and its handler runs in the context of the tenant ([docs](https://github.com/IlyaSemenov/graphile-worker-tasks/blob/v2.6.1/README.md?plain=1#L160-L235)).
+- Graphile Worker, lacks: a job has no tenant, so the application prefixes its keys and queue names.
+- pg-boss, lacks: the `group` of a job limits concurrency, and its keys and queue names do not take it into account ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L138-L157), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1362-L1375)).
+- BullMQ, lacks: a job has no tenant; on PostgreSQL, the schema of a connection separates installations ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/postgresql.md?plain=1#L199-L225)).
 
 ## The same key in several tasks
 
@@ -42,12 +49,26 @@ The bound limits only how far the events postpone the job: a backoff after a fai
 - Graphile Worker, lacks: `replace` postpones the job by each event without a bound, and `preserve_run_at` keeps the run time of the first event ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md#job_key_mode)); debounce with a maximum delay was proposed in [graphile/worker#583](https://github.com/graphile/worker/issues/583).
 - pg-boss, differs: `sendDebounced` accepts at most one job of a key in each time slot of a fixed length.
   When the current slot has a job, it schedules the event in the next slot, and drops it when that slot has a job too ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md#senddebouncedname-data-options-seconds-key)).
+  `upsert` with `startAfter` moves the pending job of the key to a delay after each event, without a bound ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L310-L323), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L4187-L4250)).
+- BullMQ, lacks: on PostgreSQL, a `deduplication` id with `ttl`, `extend`, and `replace` and a `delay` replaces the delayed job by a new one at each event, without a bound ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/jobs/deduplication.md?plain=1#L336-L352), [source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0006_dedup_reschedule.sql#L39-L64)).
+
+## Throttling the jobs of a key
+
+`keep` with a `delay` merges the events of a key into the pending job due `delay` seconds after the first one, with the payload of the first event.
+`debounce` with `maxWait` equal to `delay` makes the job due at the same time, with the payload of the latest event.
+An event after the job starts adds the next pending job, due `delay` seconds after that event.
+
+- Graphile Worker, same: `preserve_run_at` keeps the run time of the pending job and takes the payload of the event, while the job has spent no attempt ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md?plain=1#L55-L58), [docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md?plain=1#L75-L79)).
+- pg-boss, differs: `sendThrottled` accepts the first job of a key in each time slot of a fixed length, aligned to the epoch, and drops the later ones of the slot, so two jobs of a key can run seconds apart across the border of two slots ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L222-L235), [source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L3148-L3152)).
+- BullMQ, differs: a `deduplication` id with `ttl` drops the adds of the id for `ttl` milliseconds from the first one, also after its job has run ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/jobs/deduplication.md?plain=1#L227-L232), [source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0006_dedup_reschedule.sql#L122-L127)).
 
 ## Items of many events in one job
 
 `enqueueItems` appends the items of a batch task to the pending job of their key until it has `maxItems`, and the items that do not fit go to new jobs, full ones due at once.
 
 - Graphile Worker, differs: an enqueue that updates the pending job of its key concatenates the arrays of the two payloads, without a capacity that splits them into jobs ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md#job_key_mode)).
+- pg-boss, lacks: `upsert` replaces the payload of the pending job ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/jobs.md?plain=1#L249-L296)).
+- BullMQ, lacks: its batches are bulk adds and the batches of BullMQ Pro, which hand several jobs to one processor ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/guide/queues/batches.md?plain=1#L1-L16)).
 
 ## Retry of the failed items of a batch
 
@@ -55,6 +76,8 @@ A handler of a batch task throws a `BatchItemsError` of the indexes of its faile
 
 - Graphile Worker, differs: a task whose payload is an array returns an array of promises of the same length, and the job fails with a payload of the entries whose promises rejected and an error of their messages, while a thrown error keeps every entry ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/tasks.md#handling-batch-jobs), [source](https://github.com/graphile/worker/blob/v0.18.0/src/worker.ts#L262-L357)).
   A returned array of another length counts as a full success.
+- pg-boss, differs: a handler of several jobs, with `batchSize` and `perJobResults`, returns the status of each job, so only the failed jobs retry, by the retries of their queue ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/workers.md?plain=1#L28-L52)).
+- BullMQ, differs: a worker of BullMQ Pro, a commercial package, with the `batch` option fails the chosen jobs of a batch by `job.setAsFailed` ([docs](https://github.com/taskforcesh/bullmq/blob/v6.7.5/docs/gitbook/bullmq-pro/batches.md?plain=1#L124-L149)).
 
 ## The same key twice in one call
 
