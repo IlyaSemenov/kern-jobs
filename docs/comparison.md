@@ -1,4 +1,5 @@
 ---
+title: PostgreSQL job queue comparison
 description: Compare kern-jobs with Graphile Worker, pg-boss, and BullMQ on PostgreSQL, job queues for TypeScript, feature by feature.
 aside: false
 ---
@@ -17,10 +18,12 @@ kern-jobs is a job queue that enqueues in the transactions of your application, 
 Key capabilities:
 
 - [Enqueue in your transaction](./database-clients) through any PostgreSQL client or ORM.
-- [Typed task definitions](./tasks/) shared by the application and its workers.
-- [Deduplication and debouncing](./tasks/keys) of the jobs of an entity.
+- [Typed task definitions](./tasks/) shared by the application and its workers, with [options computed from the payload](./tasks/#options-of-a-task).
+- [Recovery](./workers/leases) of the jobs of a crashed worker, [at once when it restarts](./workers/leases#return-the-jobs-of-a-restarted-worker-at-once) with the same `id`.
+- [Failure handlers](./workers/failure-handlers) that run as jobs of their own, enqueued in the transaction that records the failure.
+- [Deduplication](./tasks/keys) of the jobs of an entity, and debouncing with a [maximum wait](./tasks/keys#debounce).
+- [Batches](./tasks/keys#batches) that collect the items of many enqueues into one job, and [retry only the failed items](./workers/retries#retry-only-the-failed-items-of-a-batch).
 - [Scopes](./tasks/scopes) that separate the keys, queues, and schedules of parts of your application, such as tenants.
-- [Recovery](./workers/leases) of the jobs of a crashed worker.
 - [Tests](./testing/) of enqueues and handlers without a database.
 
 ## When kern-jobs does not fit

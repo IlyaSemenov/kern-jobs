@@ -40,6 +40,8 @@ A task defined with `scoped: true` takes the scope of each job from `createJobs`
 Keys of different tasks are independent, and `replace` never changes the task of a job.
 
 - Graphile Worker, differs: a key is unique across tasks, and an enqueue of another task with the same key replaces the task of the pending job ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/job-key.md?plain=1#L142-L147)).
+- pg-boss, same: a key belongs to its queue, which is the task of a job ([source](https://github.com/timgit/pg-boss/blob/12.38.1/src/plans.ts#L1362-L1375)).
+- BullMQ, differs: `deduplication` ids are unique within a queue, across its job names ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/migrations/0001_schema.sql#L290-L296)).
 
 ## Debounce with a bound on the wait
 

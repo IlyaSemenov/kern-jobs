@@ -118,7 +118,7 @@ export const jobsMatrix = defineMatrix({
         {
           id: "bulk-enqueue",
           title: "Atomic bulk enqueue",
-          description: "Enqueue many jobs in one call that adds all of them or none.",
+          description: "Enqueue many jobs in one call that, when it fails, adds none of them.",
           research: research("enqueue.md#many-jobs-in-one-call"),
           cells: {
             kern: {
@@ -349,7 +349,11 @@ export const jobsMatrix = defineMatrix({
             "keys.md#an-event-while-a-job-of-the-same-key-runs-or-waits-for-a-retry",
           ),
           cells: {
-            kern: { status: "supported", href: "/tasks/keys" },
+            kern: {
+              status: "supported",
+              note: "In a batch task, the items that do not fit in the pending job go to a new job.",
+              href: "/tasks/keys#batches",
+            },
             graphile: {
               status: "supported",
               note: "`jobKey`.",
@@ -385,8 +389,8 @@ export const jobsMatrix = defineMatrix({
               href: `${pgBoss}/src/plans.ts#L1362-L1375`,
             },
             bullmq: {
-              status: "supported",
-              note: "An id belongs to its queue, shared by the job names of the queue.",
+              status: "limited",
+              note: "Deduplication ids are unique within a queue, across its job names; give each task a queue of its own.",
               href: `${bullmq}/src/postgres/migrations/0001_schema.sql#L290-L296`,
             },
           },
@@ -1008,7 +1012,7 @@ export const jobsMatrix = defineMatrix({
           cells: {
             kern: {
               status: "supported",
-              note: "The counts of jobs by scope, and the `jobs` of a scope, which retries and deletes the jobs of that scope.",
+              note: "Counts of jobs by scope; a `jobs` instance of a scope retries and deletes the jobs of that scope.",
               href: "/operations/monitoring#inspect-one-scope",
             },
             graphile: {
@@ -1047,7 +1051,7 @@ export const jobsMatrix = defineMatrix({
             },
             pgBoss: {
               status: "limited",
-              note: "The application creates a schedule of each tenant, with a `key` of its own.",
+              note: "The application creates a separate schedule for each tenant, with a different schedule `key` for each.",
               href: `${pgBoss}/docs/api/scheduling.md?plain=1#L143-L145`,
             },
             bullmq: {
@@ -1771,7 +1775,7 @@ export const jobsMatrix = defineMatrix({
               href: `${graphile}/package.json#L59`,
             },
             pgBoss: {
-              status: "limited",
+              status: "supported",
               note: "Producers run on adapters of Knex, Kysely, Drizzle, and Prisma, also over postgres.js. Workers run on node-postgres, Bun SQL, PGlite, or an `executeSql` object that the application writes for another client.",
               href: `${pgBoss}/docs/database-backends.md?plain=1#L280-L375`,
             },
