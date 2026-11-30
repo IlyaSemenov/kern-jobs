@@ -55,6 +55,10 @@ export type StatementOperation =
   | "transfer:graphile-worker:jobs"
   | "transfer:graphile-worker:complete"
   | "transfer:graphile-worker:left"
+  | "transfer:graphile-worker:isolation"
+  | "transfer:graphile-worker:lock"
+  | "transfer:graphile-worker:empty"
+  | "transfer:graphile-worker:drop"
 
 /** Returns the label of a statement, `kern-jobs:<area>:<statement>`, which starts its text in a comment, so that PostgreSQL activity and logs show it. */
 export function toStatementLabel(operation: StatementOperation): string {

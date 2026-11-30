@@ -1,7 +1,15 @@
 // Entry of the transfer from Graphile Worker, `kern-jobs/transfer/graphile-worker`: what moves the pending jobs of Graphile Worker into kern-jobs when an application switches to kern-jobs.
 
 import { getTargetDatabase, type MigrationTarget } from "kern-migrations"
-import { type Database, identifier, param, sql, type SqlFragment, unsafeSql } from "kern-orm/db"
+import {
+  type Database,
+  identifier,
+  isQueryError,
+  param,
+  sql,
+  type SqlFragment,
+  unsafeSql,
+} from "kern-orm/db"
 import * as t from "kern-orm/types"
 
 import { toJobsTarget } from "../producer/client"
@@ -84,6 +92,11 @@ export interface TransferGraphileWorkerJobsOptions {
   schemaName?: string | undefined
   /** PostgreSQL schema of Graphile Worker; `graphile_worker` by default. */
   graphileSchemaName?: string | undefined
+  /**
+   * Whether to drop the schema of Graphile Worker, with everything in it and the objects of other schemas that depend on it, in the transaction of the transfer when no job stays in it, including skipped jobs and jobs without attempts.
+   * While Graphile Worker is still in use, such as by an `add_job` that has not committed, a call may leave the schema for a later call.
+   */
+  dropGraphileSchemaIfEmpty?: boolean | undefined
 }
 
 /** Jobs of Graphile Worker of one identifier by what the transfer did with them. */
@@ -110,6 +123,8 @@ export interface GraphileWorkerTransferReport {
   remaining: number
   /** Counts of the jobs of Graphile Worker by their identifier. */
   byIdentifier: Record<string, GraphileWorkerTransferCounts>
+  /** Whether this call dropped the schema of Graphile Worker. */
+  graphileSchemaDropped: boolean
 }
 
 /** Default PostgreSQL schema of Graphile Worker. */
@@ -136,8 +151,9 @@ const isAvailableJob = sql`j.attempts < j.max_attempts and (j.locked_at is null 
  * A job merges into the pending job of its key only when an earlier enqueue of the same call inserted that job, so the jobs of Graphile Worker merge in the order of their ids; an enqueue that meets a pending job of its key that the call did not insert, such as one that the application enqueued after it switched to kern-jobs, adds no job and leaves that job unchanged, with its payload, run time, queue, priority, and key mode.
  * The items of a batch task append to the open batch of their key, as any enqueue of items does.
  * It leaves in Graphile Worker the jobs without attempts, those that Graphile Worker runs or whose queue runs a job, and those that `map` skips, and returns their counts.
+ * With `dropGraphileSchemaIfEmpty`, it then tries to drop the schema of Graphile Worker if no job stays in it.
  * It does nothing and returns an empty report when the schema of Graphile Worker does not exist, and rejects a schema of a revision it does not support.
- * Any error rolls the transfer back.
+ * An error that it throws rolls the transfer back.
  */
 export async function transferGraphileWorkerJobs(
   target: MigrationTarget,
@@ -149,15 +165,30 @@ export async function transferGraphileWorkerJobs(
     schemaName = DEFAULT_SCHEMA_NAME,
     graphileSchemaName = DEFAULT_GRAPHILE_SCHEMA_NAME,
   } = options
+  // Literal `true`, so that a value such as the string "false" cannot enable the drop.
+  const dropGraphileSchema = options.dropGraphileSchemaIfEmpty === true
   checkSchemaName(schemaName)
   checkSchemaName(graphileSchemaName)
+  if (dropGraphileSchema && schemaName === graphileSchemaName) {
+    throw new TypeError(
+      `dropGraphileSchemaIfEmpty would drop the schema ${schemaName} of kern-jobs, which is also the schema of Graphile Worker`,
+    )
+  }
   const tasksByName = indexTasks(tasks)
   const database = getTargetDatabase(target)
   const transfer = new Transfer(database, schemaName)
-  const emptyReport = { created: 0, merged: 0, kept: 0, remaining: 0, byIdentifier: {} }
+  const emptyReport: GraphileWorkerTransferReport = {
+    created: 0,
+    merged: 0,
+    kept: 0,
+    remaining: 0,
+    byIdentifier: {},
+    graphileSchemaDropped: false,
+  }
   // Without the schema, which nothing recreates, a call that an application makes at each start long after the transfer runs one statement, before the transaction of the transfer and the lock; inside a transaction of the application, the statement runs in it.
   if (!(await hasGraphileSchema(database, graphileSchemaName))) return emptyReport
   return await database.transaction(async () => {
+    if (dropGraphileSchema) await checkReadCommitted(database)
     // Transfers of one schema at once would each skip the jobs that the other locked and report them as unavailable.
     await database.lock(`kern-jobs:transfer:graphile-worker:${graphileSchemaName}`)
     const graphile = identifier(graphileSchemaName)
@@ -178,7 +209,12 @@ export async function transferGraphileWorkerJobs(
       transferredIds.push(job.id)
     }
     await completeJobs(database, graphile, transferredIds)
-    return await createReport(database, graphile, jobs, transferredIds, skipped, transfer)
+    const report = await createReport(database, graphile, jobs, transferredIds, skipped, transfer)
+    const graphileSchemaDropped =
+      dropGraphileSchema &&
+      report.remaining === 0 &&
+      (await dropEmptyGraphileSchema(database, graphile))
+    return { ...report, graphileSchemaDropped }
   })
 }
 
@@ -411,7 +447,59 @@ async function completeJobs(
   }
 }
 
-/** Counts the jobs that stay in Graphile Worker by identifier, and returns the report of the transfer. */
+/** Isolation levels at which a statement takes a snapshot of its own; PostgreSQL runs READ UNCOMMITTED as READ COMMITTED. */
+const statementSnapshotLevels = new Set(["read committed", "read uncommitted"])
+
+/**
+ * Throws an `Error` unless each statement of the transaction takes a snapshot of its own, so that the check of `dropEmptyGraphileSchema` sees the jobs that committed after the count of the report.
+ */
+async function checkReadCommitted(database: Database): Promise<void> {
+  const isolation = await database.query`select current_setting('transaction_isolation')`
+    .comment(toStatementLabel("transfer:graphile-worker:isolation"))
+    .get(t.text)
+  if (!statementSnapshotLevels.has(isolation)) {
+    throw new Error(
+      `dropGraphileSchemaIfEmpty needs a transaction at READ COMMITTED, but the transfer runs at ${isolation.toUpperCase()}`,
+    )
+  }
+}
+
+/** Error that rolls back the savepoint of `dropEmptyGraphileSchema` when it keeps the schema. */
+class KeepGraphileSchema extends Error {}
+
+/**
+ * Tries to drop the schema of Graphile Worker unless a job is in it, and tells whether it dropped it.
+ * It locks the tables that `add_job` writes without waiting, and keeps the schema when another transaction holds a lock of one of them, so that no job commits between the check and the drop, and an `add_job` that waits for a job that the transfer locked cannot deadlock with the drop.
+ * It runs in a savepoint, which it rolls back when it keeps the schema, so that the transaction of the transfer holds none of the ACCESS EXCLUSIVE locks of the drop after it.
+ */
+async function dropEmptyGraphileSchema(
+  database: Database,
+  graphile: SqlFragment,
+): Promise<boolean> {
+  try {
+    await database.transaction(async () => {
+      await database.query`
+        lock table ${graphile}._private_tasks, ${graphile}._private_job_queues, ${graphile}._private_jobs
+        in access exclusive mode nowait`.comment(toStatementLabel("transfer:graphile-worker:lock"))
+      // At READ COMMITTED, the statement sees a job that committed after the count of the report.
+      const empty = await database.query`
+        select not exists (select from ${graphile}._private_jobs)`
+        .comment(toStatementLabel("transfer:graphile-worker:empty"))
+        .get(t.boolean)
+      if (!empty) throw new KeepGraphileSchema()
+      await database.query`drop schema ${graphile} cascade`.comment(
+        toStatementLabel("transfer:graphile-worker:drop"),
+      )
+    })
+    return true
+  } catch (e) {
+    // A lock conflict of `NOWAIT`, or the `lock_timeout` of the application on another object of the schema that the drop locks, leaves the schema for a later call.
+    if (e instanceof KeepGraphileSchema || isQueryError(e, "lock_not_available")) return false
+    throw e
+  }
+}
+
+/** Counts the jobs that stay in Graphile Worker by identifier, and returns the report of the transfer without the drop of the schema. */
 async function createReport(
   database: Database,
   graphile: SqlFragment,
@@ -419,13 +507,14 @@ async function createReport(
   transferredIds: readonly string[],
   skipped: ReadonlyMap<string, number>,
   transfer: Transfer,
-): Promise<GraphileWorkerTransferReport> {
+): Promise<Omit<GraphileWorkerTransferReport, "graphileSchemaDropped">> {
   const left = await database.query`
     select tk.identifier,
       count(*)::int as remaining,
       (count(*) filter (where j.attempts >= j.max_attempts and (j.locked_at is null or j.locked_at < now() - ${staleLockAge})))::int as exhausted
     from ${graphile}._private_jobs j
     join ${graphile}._private_tasks tk on tk.id = j.task_id
+    where ${unsafeSql(pauseCondition("transfer_left"))}
     group by tk.identifier`
     .comment(toStatementLabel("transfer:graphile-worker:left"))
     .select({ identifier: t.text, remaining: t.integer, exhausted: t.integer })

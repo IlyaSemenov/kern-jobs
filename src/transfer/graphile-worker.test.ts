@@ -81,6 +81,14 @@ async function graphileIds(): Promise<string[]> {
   )
 }
 
+/** Tells whether the schema of Graphile Worker of the test exists. */
+async function hasGraphileSchema(): Promise<boolean> {
+  return await queryOn(test_.driver)`
+    select exists (select from pg_namespace where nspname = ${graphileSchemaName}::text)`.get(
+    t.boolean,
+  )
+}
+
 /** Returns the jobs API of the application on the job table of the test. */
 function appJobs(scope?: string) {
   return createJobs(test_.database, { schemaName: test_.name, scope })
@@ -127,6 +135,7 @@ describe.each([
       kept: 0,
       remaining: 0,
       byIdentifier: { "email.send": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 } },
+      graphileSchemaDropped: false,
     })
     expect(await graphileIds()).toEqual([])
     const [job] = await jobRows(test_.conn.query)
@@ -136,6 +145,23 @@ describe.each([
       payload: { to: "ann" },
       runAt: runAt.getTime(),
       queue: null,
+    })
+  })
+
+  test(`drops the schema of revision ${revision} once no job stays in it, and then finds no schema`, async () => {
+    await migrateGraphile(runMigrations)
+    await addJob("email.send", { to: "ann" })
+
+    expect(await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })).toMatchObject({
+      created: 1,
+      remaining: 0,
+      graphileSchemaDropped: true,
+    })
+    expect(await hasGraphileSchema()).toBe(false)
+
+    expect(await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })).toMatchObject({
+      created: 0,
+      graphileSchemaDropped: false,
     })
   })
 })
@@ -401,6 +427,7 @@ describe("on Graphile Worker 0.18", () => {
           "tenant:ideas.reconcile": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 },
           "email.send": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 },
         },
+        graphileSchemaDropped: false,
       })
       expect(await graphileIds()).toEqual([obsoleteId])
       expect(
@@ -620,6 +647,7 @@ describe("on Graphile Worker 0.18", () => {
         kept: 0,
         remaining: 0,
         byIdentifier: {},
+        graphileSchemaDropped: false,
       })
       expect(await jobRows(test_.conn.query)).toHaveLength(1)
     })
@@ -655,16 +683,19 @@ describe("on Graphile Worker 0.18", () => {
         kept: 0,
         remaining: 0,
         byIdentifier: {},
+        graphileSchemaDropped: false,
       })
       expect(await jobRows(test_.conn.query)).toHaveLength(1)
     })
 
-    test("commits and rolls back with the transaction of the database", async () => {
+    test("rolls back with the transaction of the database, also the drop of the schema", async () => {
       await addJob("email.send", { to: "ann" })
 
       await expect(
         test_.database.transaction(async () => {
-          await transfer({ tasks: [sendEmail] })
+          expect(
+            await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true }),
+          ).toMatchObject({ graphileSchemaDropped: true })
           throw new Error("rollback")
         }),
       ).rejects.toThrow("rollback")
@@ -698,6 +729,7 @@ describe("on Graphile Worker 0.18", () => {
           kept: 0,
           remaining: 0,
           byIdentifier: {},
+          graphileSchemaDropped: false,
         },
       )
       expect(texts.map(getStatementLabel)).toEqual(["kern-jobs:transfer:graphile-worker:schema"])
@@ -709,6 +741,123 @@ describe("on Graphile Worker 0.18", () => {
       await expect(transfer({ tasks: [sendEmail] })).rejects.toThrow(
         /has revision 21, but the transfer supports revisions 16 to 20/,
       )
+    })
+  })
+
+  describe("dropGraphileSchemaIfEmpty", () => {
+    test("keeps the schema with a job without attempts", async () => {
+      const id = await addJob("email.send", { to: "ann" })
+      await onGraphile(gw => `update ${gw}._private_jobs set attempts = max_attempts`)
+
+      expect(await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })).toMatchObject(
+        { remaining: 1, graphileSchemaDropped: false },
+      )
+      expect(await graphileIds()).toEqual([id])
+    })
+
+    test("keeps the schema while an add_job has not committed", async () => {
+      const client = await test_.connect()
+      await client.executeScript(`
+        begin;
+        select "${graphileSchemaName}".add_job('email.send', '{"to":"ann"}'::json);`)
+
+      const report = await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })
+
+      await client.executeScript("commit")
+      expect(report).toMatchObject({ remaining: 0, graphileSchemaDropped: false })
+      expect(await graphileIds()).toHaveLength(1)
+    })
+
+    test("keeps the schema and the transfer when the drop waits for a lock longer than lock_timeout", async () => {
+      await addJob("email.send", { to: "ann" })
+      const reader = await test_.connect()
+      await reader.executeScript(`
+        begin;
+        select from "${graphileSchemaName}".migrations;`)
+
+      const report = await test_.database.transaction(async () => {
+        await test_.database.query`set local lock_timeout = '100ms'`
+        return await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })
+      })
+
+      await reader.executeScript("commit")
+      expect(report).toMatchObject({ created: 1, graphileSchemaDropped: false })
+      expect(await graphileIds()).toEqual([])
+      expect(await jobRows(test_.conn.query)).toMatchObject([{ payload: { to: "ann" } }])
+    })
+
+    test("keeps the schema and releases the locks of the drop when a job commits after the snapshot of the report", async () => {
+      const database = createDatabase({ driver: test_.createDriver({ pauses: ["transfer_left"] }) })
+      const resume = await pauseAt(test_.conn, "transfer_left")
+      const transferred = database.transaction(async () => {
+        const report = await transfer(
+          { tasks: [sendEmail], dropGraphileSchemaIfEmpty: true },
+          database,
+        )
+        // A read of the table, which fails at once while the transaction of the transfer holds its lock of the drop.
+        await onGraphile(
+          gw => `begin; lock table ${gw}._private_jobs in access share mode nowait; commit;`,
+        )
+        return report
+      })
+      await waitForLockedStatement(test_.conn, "kern-jobs:transfer:graphile-worker:left")
+
+      await addJob("email.send", { to: "ann" })
+      await resume()
+
+      expect(await transferred).toMatchObject({ remaining: 0, graphileSchemaDropped: false })
+      expect(await graphileIds()).toHaveLength(1)
+    })
+
+    test("leaves the schema for a value other than true", async () => {
+      const options = { tasks: [sendEmail], dropGraphileSchemaIfEmpty: "false" }
+
+      expect(await transfer(options as unknown as TransferGraphileWorkerJobsOptions)).toMatchObject(
+        { graphileSchemaDropped: false },
+      )
+      expect(await hasGraphileSchema()).toBe(true)
+    })
+
+    test("drops the schema at READ UNCOMMITTED", async () => {
+      const report = await test_.database.transaction(async () => {
+        await test_.database.query`set transaction isolation level read uncommitted`
+        return await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })
+      })
+
+      expect(report).toMatchObject({ graphileSchemaDropped: true })
+      expect(await hasGraphileSchema()).toBe(false)
+    })
+
+    test("rejects a transaction at REPEATABLE READ", async () => {
+      await expect(
+        test_.database.transaction(async () => {
+          await test_.database.query`set transaction isolation level repeatable read`
+          await transfer({ tasks: [sendEmail], dropGraphileSchemaIfEmpty: true })
+        }),
+      ).rejects.toThrow(
+        /needs a transaction at READ COMMITTED, but the transfer runs at REPEATABLE READ/,
+      )
+    })
+
+    test("rejects the schema of kern-jobs before it runs a statement", async () => {
+      const texts: string[] = []
+      const driver = test_.createDriver()
+      const recording: Driver = {
+        ...driver,
+        execute: statement => {
+          texts.push(statement.text)
+          return driver.execute(statement)
+        },
+      }
+
+      await expect(
+        transferGraphileWorkerJobs(createDatabase({ driver: recording }), {
+          tasks: [sendEmail],
+          schemaName: "graphile_worker",
+          dropGraphileSchemaIfEmpty: true,
+        }),
+      ).rejects.toThrow(TypeError)
+      expect(texts).toEqual([])
     })
   })
 })

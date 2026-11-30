@@ -8,7 +8,7 @@
 - It checks first, before its own transaction, that the schema of Graphile Worker exists, so that a call long after the transfer, such as at each start of the application, runs one statement, without a transaction, a savepoint, or the lock; inside a transaction of the application, the statement runs in it.
 - It then takes the advisory lock of the schema of Graphile Worker, so that transfers of one schema run one after another, and the second finds the jobs that the first moved deleted rather than locked, which it would report as unavailable.
 - It sets no isolation level: at READ COMMITTED, a row that changed after the snapshot of the statement that locks it is checked again in its latest version; at a stricter level, PostgreSQL aborts the transfer instead.
-- Any error, of a statement, of `map`, or of an enqueue, rolls the whole transfer back.
+- Any error, of a statement, of `map`, or of an enqueue, rolls the whole transfer back, other than `lock_not_available` of [the drop of the schema](#dropping-the-schema-of-graphile-worker), which rolls back only the drop.
 
 ## Schema of Graphile Worker
 
@@ -52,6 +52,23 @@ An enqueue of a job merges into the pending job of its key only when an earlier 
 
 - `created`, `merged`, and `kept` count the results of the enqueues: a job that an enqueue inserted; a pending job that the transfer inserted and an enqueue merged into, or an open batch that took items of an enqueue; and a pending job that an enqueue left unchanged.
 - `remaining` counts the jobs of Graphile Worker after the deletes, and `byIdentifier` divides them by identifier into those that `map` skipped, those without attempts and without a lock that is not stale, and the others, unavailable, which Graphile Worker runs, whose queue it runs, or that became visible after the transfer read the jobs.
+- `graphileSchemaDropped` tells whether the transfer dropped the schema of Graphile Worker.
+
+## Dropping the schema of Graphile Worker
+
+The transfer leaves the schema of Graphile Worker unless `dropGraphileSchemaIfEmpty` is `true`, strictly, since the drop destroys data ([decision](../decisions/transfer/leave-unavailable-jobs.md#dropping-the-schema-of-graphile-worker)).
+With the option, it checks before it reads the jobs:
+
+- It rejects with `TypeError`, before any statement, a schema of kern-jobs that is that of Graphile Worker, which the drop would destroy.
+- It rejects with an `Error`, at the start of its transaction once it finds the schema, a transaction at a level other than READ COMMITTED or READ UNCOMMITTED, which PostgreSQL runs as READ COMMITTED, since the snapshot of a stricter level hides from the check of the drop a job that committed after the snapshot.
+
+Then, when `remaining` is 0, it tries to drop the schema in its transaction:
+
+- The drop runs in a savepoint, which it rolls back when it keeps the schema, so that the transaction of the transfer holds none of the ACCESS EXCLUSIVE locks of the drop after it.
+- It keeps the schema on `lock_not_available`: of the lock below, or of the `lock_timeout` of the application on another object of the schema that `DROP SCHEMA` locks.
+- It locks `_private_tasks`, `_private_job_queues`, and `_private_jobs`, which `add_job` writes, in `ACCESS EXCLUSIVE` mode with `NOWAIT`, and keeps the schema when another transaction holds a lock of one of them, so that an `add_job` that waits for a job that the transfer locked cannot deadlock with the drop.
+- It then checks again that `_private_jobs` has no row, since a job may have committed after the count of the report, and drops the schema by `DROP SCHEMA ... CASCADE` only then; the pause point `transfer_left` lets a test add a job after the snapshot of the count.
+- The drop takes the objects of other schemas that depend on the schema of Graphile Worker with it.
 
 ## Accepted limitations
 

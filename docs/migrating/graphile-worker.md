@@ -52,8 +52,26 @@ Follow these steps:
 2. Deploy the application with kern-jobs, which calls `transferGraphileWorkerJobs` before its workers start.
 3. Check the [jobs that stay in Graphile Worker](#jobs-that-stay-in-graphile-worker) in the report, and keep calling the function at each deploy until no identifier has `unavailable` jobs.
 4. Drop the schema of Graphile Worker once you no longer need the jobs that stay in it, judging by a report of a call after the old version of your application stopped adding jobs to it.
+   Alternatively, let the transfer [drop it](#drop-the-schema-of-graphile-worker) once no job stays in it.
 
 Calling the function again transfers only the jobs that are still waiting, but reads every job that stays in Graphile Worker each time; without the schema of Graphile Worker, it runs one quick query, so the call can stay at the start of your application.
+
+### Drop the schema of Graphile Worker
+
+Pass `dropGraphileSchemaIfEmpty: true` to drop the schema of Graphile Worker in the transaction of the transfer once no job stays in it, so that the call at each start of your application ends the migration by itself:
+
+```ts
+const report = await transferGraphileWorkerJobs(driver, {
+  tasks: [sendWelcomeEmailTask, purgeExpiredSessionsTask],
+  dropGraphileSchemaIfEmpty: true,
+})
+```
+
+`report.graphileSchemaDropped` is true if this call dropped the schema.
+Any job that stays in Graphile Worker keeps the schema, also a `skipped` or an `exhausted` one: return `[]` instead of `null` from `map` for the jobs that you do not need, and delete the `exhausted` ones yourself, since `map` does not get them.
+The drop is safe while the old version of your application still adds jobs: each job that it adds is either transferred or keeps the schema, and once the schema is gone, its `add_job` fails.
+
+The drop takes everything in the schema with it and, by `CASCADE`, the objects of other schemas that depend on it, such as a view of your application that reads `graphile_worker.jobs`.
 
 ### What a transferred job gets
 
