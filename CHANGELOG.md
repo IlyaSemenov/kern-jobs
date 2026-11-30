@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.11.0
+
+### Minor Changes
+
+- b7556ad: Add the opt-in `dropGraphileSchemaIfEmpty` of `transferGraphileWorkerJobs` to drop the schema of Graphile Worker when no job stays in it, and `graphileSchemaDropped` of its report, which tells whether the call dropped it.
+
 ## 0.10.0
 
 ### Minor Changes
