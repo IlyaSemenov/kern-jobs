@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.12.0
+
+### Minor Changes
+
+- c4a2ee0: Add `transferred` to the report of `transferGraphileWorkerJobs`: the count of the jobs that the call transferred from Graphile Worker.
+
 ## 0.11.0
 
 ### Minor Changes

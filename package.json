@@ -1,6 +1,6 @@
 {
   "name": "kern-jobs",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Type-safe PostgreSQL job queue for TypeScript with transactional enqueue, deduplication, debouncing, batching, sequential queues, and lease-based recovery.",
   "homepage": "https://ilyasemenov.github.io/kern-jobs/",
   "bugs": "https://github.com/IlyaSemenov/kern-jobs/issues",
