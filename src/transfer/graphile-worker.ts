@@ -119,6 +119,8 @@ export interface GraphileWorkerTransferReport {
   merged: number
   /** Enqueues that left the pending job of kern-jobs of their key unchanged, since the transfer did not insert it. */
   kept: number
+  /** Jobs that the transfer deleted from Graphile Worker after their enqueues in kern-jobs, without an enqueue for an empty array of `map`. */
+  transferred: number
   /** Jobs left in Graphile Worker. */
   remaining: number
   /** Counts of the jobs of Graphile Worker by their identifier. */
@@ -181,6 +183,7 @@ export async function transferGraphileWorkerJobs(
     created: 0,
     merged: 0,
     kept: 0,
+    transferred: 0,
     remaining: 0,
     byIdentifier: {},
     graphileSchemaDropped: false,
@@ -542,6 +545,7 @@ async function createReport(
     created: transfer.created,
     merged: transfer.merged,
     kept: transfer.kept,
+    transferred: transferredIds.length,
     remaining,
     byIdentifier: Object.fromEntries(byIdentifier),
   }

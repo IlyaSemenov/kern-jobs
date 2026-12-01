@@ -133,6 +133,7 @@ describe.each([
       created: 1,
       merged: 0,
       kept: 0,
+      transferred: 1,
       remaining: 0,
       byIdentifier: { "email.send": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 } },
       graphileSchemaDropped: false,
@@ -224,7 +225,13 @@ describe("on Graphile Worker 0.18", () => {
 
       const report = await transfer({ tasks: [task] })
 
-      expect(report).toMatchObject({ created: 1, merged: 1, kept: 0 })
+      expect(report).toMatchObject({
+        created: 1,
+        merged: 1,
+        kept: 0,
+        transferred: 2,
+        byIdentifier: { "email.send": { transferred: 2 } },
+      })
       expect(await jobRows(test_.conn.query)).toMatchObject([{ payload: { to: "bob" } }])
     })
 
@@ -421,6 +428,7 @@ describe("on Graphile Worker 0.18", () => {
         created: 3,
         merged: 0,
         kept: 0,
+        transferred: 2,
         remaining: 1,
         byIdentifier: {
           "legacy.cron": { transferred: 0, skipped: 1, exhausted: 0, unavailable: 0 },
@@ -446,8 +454,12 @@ describe("on Graphile Worker 0.18", () => {
     test("deletes a job without an enqueue for an empty array", async () => {
       await addJob("legacy.cron", {})
 
-      expect((await transfer({ tasks: [], map: () => [] })).byIdentifier).toEqual({
-        "legacy.cron": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 },
+      expect(await transfer({ tasks: [], map: () => [] })).toMatchObject({
+        created: 0,
+        transferred: 1,
+        byIdentifier: {
+          "legacy.cron": { transferred: 1, skipped: 0, exhausted: 0, unavailable: 0 },
+        },
       })
       expect(await graphileIds()).toEqual([])
       expect(await jobRows(test_.conn.query)).toEqual([])
@@ -645,6 +657,7 @@ describe("on Graphile Worker 0.18", () => {
         created: 0,
         merged: 0,
         kept: 0,
+        transferred: 0,
         remaining: 0,
         byIdentifier: {},
         graphileSchemaDropped: false,
@@ -681,6 +694,7 @@ describe("on Graphile Worker 0.18", () => {
         created: 0,
         merged: 0,
         kept: 0,
+        transferred: 0,
         remaining: 0,
         byIdentifier: {},
         graphileSchemaDropped: false,
@@ -727,6 +741,7 @@ describe("on Graphile Worker 0.18", () => {
           created: 0,
           merged: 0,
           kept: 0,
+          transferred: 0,
           remaining: 0,
           byIdentifier: {},
           graphileSchemaDropped: false,

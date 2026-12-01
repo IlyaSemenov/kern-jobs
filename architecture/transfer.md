@@ -51,6 +51,7 @@ An enqueue of a job merges into the pending job of its key only when an earlier 
 ## Report
 
 - `created`, `merged`, and `kept` count the results of the enqueues: a job that an enqueue inserted; a pending job that the transfer inserted and an enqueue merged into, or an open batch that took items of an enqueue; and a pending job that an enqueue left unchanged.
+- `transferred` counts the jobs that the transfer deleted from Graphile Worker, including those for which `map` returned an empty array, and `byIdentifier` divides them by identifier.
 - `remaining` counts the jobs of Graphile Worker after the deletes, and `byIdentifier` divides them by identifier into those that `map` skipped, those without attempts and without a lock that is not stale, and the others, unavailable, which Graphile Worker runs, whose queue it runs, or that became visible after the transfer read the jobs.
 - `graphileSchemaDropped` tells whether the transfer dropped the schema of Graphile Worker.
 

@@ -35,7 +35,9 @@ await migrateJobs(driver)
 const report = await transferGraphileWorkerJobs(driver, {
   tasks: [sendWelcomeEmailTask, purgeExpiredSessionsTask],
 })
-console.info("Transferred the jobs of Graphile Worker", report)
+if (report.transferred > 0 || report.remaining > 0) {
+  console.info("Graphile Worker transfer report", report)
+}
 await sql.end()
 ```
 
@@ -65,6 +67,9 @@ const report = await transferGraphileWorkerJobs(driver, {
   tasks: [sendWelcomeEmailTask, purgeExpiredSessionsTask],
   dropGraphileSchemaIfEmpty: true,
 })
+if (report.transferred > 0 || report.remaining > 0 || report.graphileSchemaDropped) {
+  console.info("Graphile Worker transfer report", report)
+}
 ```
 
 `report.graphileSchemaDropped` is true if this call dropped the schema.
@@ -119,7 +124,7 @@ const report = await transferGraphileWorkerJobs(driver, {
 
 ### Jobs that stay in Graphile Worker
 
-The report counts the jobs of each identifier in `byIdentifier`: the `transferred` ones, and those that stay in Graphile Worker:
+The report counts the jobs that the call `transferred` and those `remaining` in Graphile Worker, and `byIdentifier` counts them for each identifier, dividing those that stay into:
 
 - `skipped`: `map` returned `null` for them; they stay at every call until you drop the schema, so return `[]` from `map` instead to delete them.
 - `exhausted`: they have no attempts left, so Graphile Worker no longer runs them, and they stay until you drop the schema.
