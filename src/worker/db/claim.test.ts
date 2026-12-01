@@ -164,6 +164,17 @@ describe("queue mutex", () => {
     })
     expect(claims).toHaveLength(5)
   })
+
+  test("a second worker claims a job without a queue while the first holds four of them", async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++)
+      ids.push((await enqueue(testSchema.conn, testSchema.table, { task: "t", now: T(0) })).id)
+    const held = await claimCycle(testSchema.conn.query, { ...W("w1"), slots: 4, now: T(1) })
+    expect(held).toHaveLength(4)
+    const other = await claimCycle(testSchema.conn.query, { ...W("w2"), slots: 4, now: T(1) })
+    expect(other).toHaveLength(1)
+    expect([...held, ...other].map(c => c.id).sort()).toEqual(ids.sort())
+  })
 })
 
 describe("start order", () => {
@@ -709,7 +720,6 @@ describe("stress", () => {
     expect(fifoViolations).toBe(0)
     expect(completed.size).toBe(queued + plain)
     expect([...completed.values()].every(n => n === 1)).toBe(true)
-    expect(plainMax).toBeGreaterThan(4)
     expect(await jobs(testSchema.conn.query)).toEqual([])
   }, 60_000)
 })
