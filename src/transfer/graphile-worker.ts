@@ -8,6 +8,7 @@ import {
   param,
   sql,
   type SqlFragment,
+  sqlText,
   unsafeSql,
 } from "kern-orm/db"
 import * as t from "kern-orm/types"
@@ -26,7 +27,7 @@ import {
   DEFAULT_SCHEMA_NAME,
   type JobTable,
 } from "../sql/job-table"
-import { pauseCondition, quoteIdentifier } from "../sql/postgres"
+import { pauseCondition } from "../sql/postgres"
 import { toStatementLabel, type ValuesTarget } from "../sql/statement"
 import type { BatchEnqueueOverrides, EnqueueOverrides } from "../task/options"
 import { getTaskEnqueueParams } from "../task/options"
@@ -352,7 +353,7 @@ function toArray<T>(value: T | readonly T[]): readonly T[] {
 /** Tells whether the schema of Graphile Worker exists, by its table of migrations, which Graphile Worker creates first. */
 async function hasGraphileSchema(database: Database, graphileSchemaName: string): Promise<boolean> {
   return await database.query`
-    select to_regclass(${param(t.text, `${quoteIdentifier(graphileSchemaName)}.migrations`)}) is not null`
+    select to_regclass(${param(t.text, sqlText(identifier(graphileSchemaName, "migrations")))}) is not null`
     .comment(toStatementLabel("transfer:graphile-worker:schema"))
     .get(t.boolean)
 }

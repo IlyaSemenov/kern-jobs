@@ -16,7 +16,13 @@ import { fixedBackoff } from "../task/backoff"
 import { TerminalError } from "../task/errors"
 import { defineManifest } from "../task/manifest"
 import { defineTask, type JobInfo } from "../task/task"
-import { createTestSchema, jobs, sleep, type TestSchema } from "../test-harness/database"
+import {
+  createRejectingDriver,
+  createTestSchema,
+  jobs,
+  sleep,
+  type TestSchema,
+} from "../test-harness/database"
 
 import { claimPlain } from "./db/claim"
 import { evaluateSchedule } from "./db/schedule"
@@ -595,7 +601,7 @@ describe("options", () => {
       calls++
       return Promise.reject(new Error("the worker started"))
     }
-    const driver: Driver = { execute: call, executeScript: call, acquire: call, close: call }
+    const driver = createRejectingDriver(call)
     // A client instead of its driver.
     expect(() => startWorker({ query: call } as unknown as Driver, { manifest })).toThrow(
       new TypeError(
@@ -666,7 +672,7 @@ describe("options", () => {
 
   test("stop throws for wrong options before it stops anything, also on a later call, and a later call without force joins the stop in progress whatever its deadlines", async () => {
     const call = () => Promise.reject(new Error("no database"))
-    const driver: Driver = { execute: call, executeScript: call, acquire: call, close: call }
+    const driver = createRejectingDriver(call)
     let reports = 0
     const worker = startWorker(driver, { manifest, pollInterval: 0.02, onError: () => reports++ })
     const cases: [unknown, ErrorConstructor, string][] = [
@@ -704,7 +710,7 @@ describe("options", () => {
 
   test("stop acts on the options it checked, also when a getter returns another value when read again", async () => {
     const call = () => Promise.reject(new Error("no database"))
-    const driver: Driver = { execute: call, executeScript: call, acquire: call, close: call }
+    const driver = createRejectingDriver(call)
     const worker = startWorker(driver, { manifest, onError: () => {} })
     let reads = 0
     const options = {

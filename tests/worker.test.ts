@@ -300,6 +300,7 @@ for (const [name, createDriver] of drivers) {
       let slowed = false
       // Returns the result of the first claim of a job after the lease would need a heartbeat.
       const slow: Driver = {
+        ...driver,
         async execute(statement) {
           const result = await driver.execute(statement)
           // The peek of a claim cycle returns a row also without a job.
@@ -313,9 +314,6 @@ for (const [name, createDriver] of drivers) {
           }
           return result
         },
-        executeScript: text => driver.executeScript(text),
-        acquire: () => driver.acquire(),
-        close: () => driver.close(),
       }
       let calls = 0
       const { worker, reports } = start(

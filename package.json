@@ -45,8 +45,8 @@
     "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
-    "kern-migrations": "^0.12.1",
-    "kern-orm": "^0.36.0"
+    "kern-migrations": "^0.14.0",
+    "kern-orm": "^0.38.0"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "^0.18.5",

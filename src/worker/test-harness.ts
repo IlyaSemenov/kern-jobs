@@ -1,6 +1,12 @@
 // Test helpers of the worker runtime: recorded events, a worker of a test schema with short timings, a driver that only reserves connections, and terminating the backends of a pool.
 
-import { type Connection, type Driver, queryOn, type StatementExecutor } from "kern-orm/db"
+import {
+  type Connection,
+  type Driver,
+  ListenNotSupportedError,
+  queryOn,
+  type StatementExecutor,
+} from "kern-orm/db"
 
 import type { TestSchema } from "../test-harness/database"
 
@@ -106,12 +112,20 @@ export async function stopTestWorkers(): Promise<void> {
   await Promise.all(stopping.map(w => w.stop({ abortAfter: 0 }).catch(() => {})))
 }
 
-/** Creates a driver that reserves connections with `acquire` and rejects statements and scripts on its pool. */
+/** Creates a driver that reserves connections with `acquire`, rejects statements and scripts on its pool, and cannot listen. */
 export function createAcquireOnlyDriver(acquire: () => Promise<Connection>): Driver {
   const unexpected = async () => {
     throw new Error("the driver runs no statement on its pool")
   }
-  return { acquire, execute: unexpected, executeScript: unexpected, close: async () => {} }
+  return {
+    acquire,
+    execute: unexpected,
+    executeScript: unexpected,
+    close: async () => {},
+    listen: () => {
+      throw new ListenNotSupportedError("the driver only reserves connections")
+    },
+  }
 }
 
 /** Terminates the backends of the connections with an `application_name`; returns how many it terminated. */

@@ -11,19 +11,22 @@ import {
   type Driver,
   identifier,
   isDriver,
+  ListenNotSupportedError,
+  literal,
   queryOn,
   sql,
   type SqlFragment,
   type SqlStatement,
+  sqlText,
   type StatementExecutor,
 } from "kern-orm/db"
 import { postgresJsDriver } from "kern-orm/db/postgres-js"
-import { getBackendPid } from "kern-orm/testing"
+import { getBackendPid, waitForLockedStatement } from "kern-orm/testing"
 import postgres from "postgres"
 
 import { jobMigrations } from "../migration/migrations"
 import { createJobTable, type JobTable } from "../sql/job-table"
-import { quoteIdentifier, replacePauseConditions } from "../sql/postgres"
+import { replacePauseConditions } from "../sql/postgres"
 import type { ValuesTarget } from "../sql/statement"
 import { bindWorkerDb, schema, type WorkerDb } from "../worker/db/db"
 import { job } from "../worker/db/tables/job"
@@ -40,8 +43,8 @@ export function databaseUrl(): string {
 }
 
 // Blocks while the test holds the advisory lock of the pause point, see `pauseAt`.
-const createPauseSql = (schemaName: string) => `
-create function ${quoteIdentifier(schemaName)}.kern_test_pause(name text) returns boolean language plpgsql volatile as $$
+const createPauseSql = (schemaName: string) => sqlText`
+create function ${identifier(schemaName, "kern_test_pause")}(name text) returns boolean language plpgsql volatile as $$
 begin
   perform pg_advisory_lock(1, hashtext(name));
   perform pg_advisory_unlock(1, hashtext(name));
@@ -93,19 +96,31 @@ export function createTestDriver(
   return options.pauses?.length ? withPauses(driver, schemaName, options.pauses) : driver
 }
 
+/** Creates a driver whose statements, scripts, connections, and close reject by `call`, and which cannot listen, for a check that must fail before it touches the database. */
+export function createRejectingDriver(call: () => Promise<never>): Driver {
+  return {
+    execute: call,
+    executeScript: call,
+    acquire: call,
+    close: call,
+    listen: () => {
+      throw new ListenNotSupportedError("the test driver cannot listen")
+    },
+  }
+}
+
 /**
  * Makes the given pause points of the SQL core, marked as `pauseCondition(name)` writes them, block the statements of a driver from `pauseAt` until its resume, by the pause function of a test schema.
  */
 export function withPauses(driver: Driver, schemaName: string, pauses: string[]): Driver {
   const rewrite = (text: string) =>
     replacePauseConditions(text, (name, condition) =>
-      pauses.includes(name)
-        ? `(select ${quoteIdentifier(schemaName)}.kern_test_pause('${name}'))`
-        : condition,
+      pauses.includes(name) ? `(select ${pauseCallText(schemaName, name)})` : condition,
     )
   const rewriteStatement = ({ text, parameters }: SqlStatement) =>
     createStatement(rewrite(text), parameters)
   return {
+    ...driver,
     execute: statement => driver.execute(rewriteStatement(statement)),
     executeScript: text => driver.executeScript(rewrite(text)),
     async acquire() {
@@ -116,7 +131,6 @@ export function withPauses(driver: Driver, schemaName: string, pauses: string[])
         release: () => connection.release(),
       }
     },
-    close: () => driver.close(),
   }
 }
 
@@ -217,12 +231,25 @@ export async function createTestSchema(url = databaseUrl()): Promise<TestSchema>
   }
 }
 
+/** Returns the text of the call of the pause function of a test schema at pause point `name`, which `withPauses` puts into statements. */
+function pauseCallText(schemaName: string, name: string): string {
+  return sqlText`${identifier(schemaName, "kern_test_pause")}(${literal(name)})`
+}
+
 /** Pauses statements at pause point `name` on connections that enable it in `pauses`, and returns the function that resumes them. */
 export async function pauseAt(conn: StatementExecutor, name: string): Promise<() => Promise<void>> {
   await queryOn(conn)`select pg_advisory_lock(1, hashtext(${name}))`
   return async () => {
     await queryOn(conn)`select pg_advisory_unlock(1, hashtext(${name}))`
   }
+}
+
+/** Waits until a statement of the test schema blocks at pause point `name`, which `pauseAt` holds, and resolves to its backend PID. */
+export async function waitForPause(
+  testSchema: Pick<TestSchema, "conn" | "name">,
+  name: string,
+): Promise<number> {
+  return await waitForLockedStatement(testSchema.conn, pauseCallText(testSchema.name, name))
 }
 
 /** Returns the only element of a list, such as the claim of a statement with limit 1, and throws otherwise. */

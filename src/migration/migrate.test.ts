@@ -9,7 +9,12 @@ import type { Driver } from "kern-orm/db"
 
 import { enqueue } from "../sql/enqueue"
 import type { JobTable } from "../sql/job-table"
-import { createTestSchema, jobs, type TestSchema } from "../test-harness/database"
+import {
+  createRejectingDriver,
+  createTestSchema,
+  jobs,
+  type TestSchema,
+} from "../test-harness/database"
 import { bindWorkerDb } from "../worker/db/db"
 
 import { checkJobSchema, migrateJobs, type MigrateJobsOptions } from "./migrate"
@@ -68,7 +73,7 @@ describe("migrateJobs", () => {
       calls++
       return Promise.reject(new Error("a statement ran"))
     }
-    const driver: Driver = { execute: call, executeScript: call, acquire: call, close: call }
+    const driver = createRejectingDriver(call)
     const cases: [unknown, unknown, string][] = [
       // A client instead of its driver.
       [{ query: call }, undefined, "The target of migrations must be"],

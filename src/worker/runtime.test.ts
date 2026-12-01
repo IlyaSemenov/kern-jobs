@@ -24,6 +24,7 @@ import {
   pauseAt,
   sleep,
   type TestSchema,
+  waitForPause,
 } from "../test-harness/database"
 
 import { claimPlain } from "./db/claim"
@@ -519,7 +520,7 @@ describe("heartbeat", () => {
       tasks: { plain: gates.task, queued: gates.task },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     // The plain phase of the cycle takes longer than the lease.
     await sleep(lease * 1000)
     await resume()
@@ -542,7 +543,7 @@ describe("heartbeat", () => {
       tasks: { plain: gates.task, queued: gates.task },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     proxy.refuse = true
     proxy.cut()
     await log.waitFor("heartbeat-error")
@@ -647,7 +648,7 @@ describe("heartbeat", () => {
       tasks: { t: { handler: () => void calls++, backoff: () => 3600 } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     // The deadline of the abort comes the lease less the abort margin after the send time of the claim statement.
     await sleep((lease - testTimings.abortMargin) * 1000 + 100)
     await resume()
@@ -675,7 +676,7 @@ describe("heartbeat", () => {
       tasks: { t: { handler: () => {}, failureMaxAttempts: 2 } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     await sleep((lease - testTimings.abortMargin) * 1000 + 100)
     await resume()
     expect((await log.waitFor("settled")).outcome).toBe("failed")
@@ -739,10 +740,7 @@ describe("heartbeat", () => {
     const resume = await pauseAt(testSchema.conn, "heartbeat")
     let leaseUntil: number
     try {
-      await waitForLockedStatement(
-        testSchema.conn,
-        `"${testSchema.name}".kern_test_pause('heartbeat')`,
-      )
+      await waitForPause(testSchema, "heartbeat")
       leaseUntil = await readLeaseUntil()
       expect(await terminateBackends(testSchema.conn, applicationName)).toBe(1)
       await log.waitFor("heartbeat-error")
@@ -850,7 +848,7 @@ describe("worker id", () => {
       heartbeatSource: testSchema.createDriver({ max: 1, pauses: ["reap"] }),
       tasks: { t: { handler: () => {} } },
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('reap')")
+    await waitForPause(testSchema, "reap")
     await expect(stopped.stop({ force: true })).rejects.toThrow("The worker stop was forced")
     const log = recordEvents()
     const next = startTestWorker(testSchema, {
@@ -929,7 +927,7 @@ describe("worker id", () => {
       tasks: { t: { handler: () => {} } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('reap')")
+    await waitForPause(testSchema, "reap")
     heartbeat.failing = true
     await log.waitFor("heartbeat-error", e => e.error instanceof QueryError)
     await resume()
@@ -1558,7 +1556,7 @@ describe("stop", () => {
       tasks: { t: { handler: () => void calls++ } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     const stopped = worker.stop()
     await resume()
     await stopped
@@ -1581,7 +1579,7 @@ describe("stop", () => {
       tasks: { t: { handler: () => {} } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     // The deadline of the abort comes the lease less the abort margin after the send time of the claim statement.
     await sleep((lease - testTimings.abortMargin) * 1000 + 100)
     const stopped = worker.stop()
@@ -1753,7 +1751,7 @@ describe("stop", () => {
       tasks: { t: { handler: () => {} } },
       onEvent: log.onEvent,
     })
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('claim_plain')")
+    await waitForPause(testSchema, "claim_plain")
     const sent = statements
     await expect(worker.stop({ timeout: 0.2 })).rejects.toThrow("did not stop within 0.2 s")
     await resume()
@@ -1881,7 +1879,7 @@ describe("stop", () => {
     await log.waitFor("start")
     await log.waitFor("heartbeat")
     const resume = await pauseAt(testSchema.conn, "heartbeat")
-    await waitForLockedStatement(testSchema.conn, "kern_test_pause('heartbeat')")
+    await waitForPause(testSchema, "heartbeat")
     await expect(worker.stop({ abortAfter: 0, timeout: 0.5 })).rejects.toThrow(
       "did not stop within 0.5 s",
     )
