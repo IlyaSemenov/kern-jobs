@@ -757,7 +757,7 @@ async function simulate(o: {
 
 describe("claim cycle fairness under continuous inflow", () => {
   // The claim statements on a fresh table without statistics take seconds over the simulation.
-  const timeout = 20_000
+  const timeout = 60_000
 
   test(
     "a permanent plain backlog does not starve queued jobs",
