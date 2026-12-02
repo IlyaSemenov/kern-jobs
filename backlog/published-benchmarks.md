@@ -23,5 +23,5 @@ Publish in the user guide what throughput and latency kern-jobs reaches on state
 ## Open questions
 
 - Where the harness lives, since it installs and runs other queues: a directory outside the package, or a repository of its own.
-- Whether to measure BullMQ, whose store is Redis.
+- Whether to measure BullMQ on its PostgreSQL backend on the same hardware and workload.
 - A page of its own on the site, with a summary in `docs/comparison.md`, or a section of `docs/comparison.md`.
