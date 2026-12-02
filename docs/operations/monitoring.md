@@ -202,8 +202,6 @@ from pg_stat_activity
 where state = 'active' and query like '/* kern-jobs:%'
 ```
 
-Run it as a role that sees the statements of the roles of your application, such as one granted `pg_read_all_stats`: PostgreSQL shows another role `<insufficient privilege>` in place of their text.
-
 The comment names the statement, such as `/* kern-jobs:claim:plain */` of a worker that takes jobs, or `/* kern-jobs:enqueue:one */` of an enqueue on a connection of your client.
 To find the statements of one area, filter by its name, such as `'/* kern-jobs:settle:%'` for the statements that record the results of jobs; the areas are `enqueue`, `admin`, `claim`, `heartbeat`, `worker`, `reap`, `settle`, `schedule`, `transfer`, and `migrate`, whose `/* kern-jobs:migrate:lock */` locks the job table when `migrateJobs` changes the [notifications](../workers/#start-jobs-as-soon-as-they-are-enqueued).
 
