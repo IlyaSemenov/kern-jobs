@@ -5,7 +5,7 @@
     "": {
       "name": "kern-jobs",
       "dependencies": {
-        "kern-migrations": "^0.14.0",
+        "kern-migrations": "^0.16.0",
         "kern-orm": "^0.38.0",
       },
       "devDependencies": {
@@ -758,7 +758,7 @@
 
     "kern-db": ["kern-db@0.22.0", "", { "peerDependencies": { "@types/bun": "^1.4.4", "@types/pg": "^8.0.0", "pg": "^8.23.1", "postgres": "^4.0.0" }, "optionalPeers": ["@types/bun", "@types/pg", "pg", "postgres"] }, "sha512-9PmKU5QAf494Mijtj7H9aytjuUsphLkIESk4VwxnOOnn18adnvFkY+oD8EVwilqSK4ra9wmbIYsgaqqyAXBUDA=="],
 
-    "kern-migrations": ["kern-migrations@0.14.0", "", { "peerDependencies": { "kern-db": "^0.22.0" } }, "sha512-KrYtsPciu1JLlr1D7ZMPbQVT+VZ+v//osVG+1GS7JQ79uGgFXcxMBSkl6yb/MtZ9qjXtbayCYbaF6vLsMZTuOg=="],
+    "kern-migrations": ["kern-migrations@0.16.0", "", { "peerDependencies": { "kern-db": "^0.22.0" } }, "sha512-7O2QU2AoTO0Mh7qARqRFQDzIaBFxGiqrs/ZUSaNZtu3Z9UddcXY1S7H4/MFV0ES6LIMSBLYhDHD1a9ViAlsvtA=="],
 
     "kern-orm": ["kern-orm@0.38.0", "", { "dependencies": { "kern-db": "^0.22.0" } }, "sha512-SeNXPkpPpFmVlfT5IDml/BQRvxmirOqCCXhxyRYBibZDT/86VrgrdkrIG22a7bxLiyHv5K2SvmvSC0LqaCGJhQ=="],
 

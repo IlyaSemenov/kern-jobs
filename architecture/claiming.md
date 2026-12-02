@@ -66,7 +66,7 @@ A peek drops the state of the levels that it passed without ready jobs, so the w
 
 Under a continuous inflow above capacity at one level, neither class nor any queue of the level starves ([decision](../decisions/claiming/slot-split.md)); a steady inflow at a higher level starves the lower ones, as the order requires, and the [summary of each priority](data-model.md#summary-of-each-priority) shows the age of the oldest due job of each level.
 
-The cycle keeps no level between cycles: a job that becomes ready above a level that the cycle already left waits for the next cycle, which a freed slot or the poll interval starts.
+The cycle keeps no level between cycles: a job that becomes ready above a level that the cycle already left waits for the next cycle, which a freed slot, the poll interval, or, for a worker that listens, the [notification](notifications.md#spacing) of that job starts.
 
 A cycle hands each claim to the worker as soon as its statement returns: the claim is committed, and if a later statement of the cycle failed, it would otherwise stay active until its lease expires.
 Before each statement after the first, the peek, the cycle asks the worker whether to go on, so that a worker whose heartbeat failed meanwhile claims nothing more.

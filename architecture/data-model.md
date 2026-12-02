@@ -65,6 +65,11 @@ Check constraints enforce these invariants for every write:
 
 The unique indexes, not the statements that check them, enforce the invariants of keys and queues, so a statement that acts on a stale snapshot fails with a unique violation (`23505`) instead of breaking an invariant, and the operation retries it ([decision](../decisions/claiming/queue-mutex-index.md)).
 
+## Triggers
+
+The triggers `job_notify_insert` and `job_notify_update` send a notification when a write makes a job claimable sooner, by the function `notify_job`, and are disabled until an installation turns its notifications on ([Notifications](notifications.md#triggers)).
+No other trigger of kern-jobs is on the table, and no statement of the core relies on a trigger.
+
 ## Summary views
 
 The views `job_summary` and `job_priority_summary`, which the migrations create beside the table, summarize the jobs for the metrics of an application, so that the application reads neither the columns of the table nor its rows ([decision](../decisions/administration/summary-view.md)).

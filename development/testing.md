@@ -30,6 +30,7 @@ How to place and write the tests of kern-jobs.
 - Test connections do not add the test schema to `search_path`: qualify the names in the SQL of a test through the ORM schema `schema` of `src/worker/db/db.ts`, such as the job table with `${schema.job}` in `conn.query`.
 - The tests of the core and the worker run on the driver of `kern-db/postgres-js`, and a test of the worker runs it on the driver of `kern-db/node-postgres`.
 - Pass virtual time, `T(seconds)`, as `now` to the statements of the SQL core instead of waiting for real time.
+- Count the notifications that a write sent with `recordNotifications` of `src/test-harness/notifications.ts`, which tells that it sent none without waiting for a time.
 
 ## Concurrency
 
@@ -42,11 +43,15 @@ Order concurrent transactions explicitly rather than by timing:
 ## Worker
 
 - Run the runtime of a worker in a test with `startTestWorker` of `src/worker/test-harness.ts`, and wait for its events with `recordEvents` rather than for a time; gate handlers with promises that the test resolves.
+- Test a wake of a notification with a poll interval far above the time that the test waits, on a driver that `watchDriver` of `src/worker/test-harness.ts` wraps: call its `idle` with the worker as the worker starts and wait for it before the write, and count its peeks to tell that nothing woke the worker.
 - The seed of the randomized test `src/worker/fuzz.test.ts`, `FUZZ_SEED`, does not fix the order of async events: reproduce a defect that it finds with a deterministic test.
-- The process-level scenarios in `src/worker/faults/` run worker processes of `src/worker/faults/worker.ts`; the restart scenario starts a temporary cluster from the binaries in `PG_BIN`, or in `pg_config --bindir` when it is not set.
+- The process-level scenarios in `src/worker/faults/` run worker processes of `src/worker/faults/worker.ts`.
+- Run a test that needs a restart of the server or a setting that the test database may lack, such as `max_prepared_transactions`, on a private cluster of `startTemporaryCluster` of `src/test-harness/cluster.ts`, which it starts from the binaries in `PG_BIN`, or in `pg_config --bindir` when it is not set.
 
 ## Benchmarks
 
+- Record with every measurement the machine that took it: its CPUs and whether it is virtual, its memory, where the data directory is, the versions of PostgreSQL and the runtime, and the durability settings of PostgreSQL.
+  Numbers of different machines do not compare, so compare only what one machine measured.
 - Compare the throughput of revisions where the benchmark and PostgreSQL get CPUs that no other load takes, such as containers with a fixed number of CPUs on a server with spare ones: on a workstation, some runs of `src/worker/worker.bench.ts` drop several times for any revision.
 - Run each revision in a container of its own, built from `git archive` of the revision with its own dependencies, against PostgreSQL in a container on tmpfs with `fsync`, `synchronous_commit`, and `full_page_writes` off.
 - Run at least 15 rounds, each running every revision in an order that rotates between rounds, and compare the medians and the ranges of the runs.

@@ -31,12 +31,13 @@ These rules apply from kern-jobs 1.0; a migration of a 0.x release may break the
 ## migrateJobs
 
 `migrateJobs` of `kern-jobs/migrations` applies the pending migrations of the history with `migrate` of kern-migrations to a schema, `kern_jobs` by default, and creates the schema when it is missing; `schemaName` of `createJobs` and `startWorker` must name the same schema.
+Then it turns the notifications of the jobs of the schema on or off by its option `notifications`, off without it, also when no migration was pending ([Notifications](notifications.md#setting-of-an-installation)).
 
 - An application must call it before its producers enqueue and its workers start, at every deploy, since a worker does not migrate ([decision](../decisions/migrations/explicit-call.md)).
 - Its target is a driver of kern-db, as `startWorker` takes, a `Database` of kern-db of the application, or a `Db` of kern-orm, whose own schema it ignores for `schemaName`.
-  Inside a transaction of the database, the migrations commit or roll back with it.
-- `migrate` gives the rest: the lock for processes that migrate at once, the transactions at `READ COMMITTED`, a search path that lists the temporary schema last, so that a temporary table of the session of the application, such as one named `job`, does not take the place of a table of the schema, and a schema with migrations of a newer version of kern-jobs counted as up to date, so a process of the previous version that starts during a rolling deploy changes nothing.
-- `migrateJobs` rejects with `TypeError` before it runs a statement if [`checkSchemaName`](producer.md#schema) rejects the schema name or the target is not a driver, a database, or a `Db`.
+  Inside a transaction of the database, the migrations and the setting of the notifications commit or roll back with it.
+- `migrate` gives the rest: the lock for processes that migrate at once, the transactions at `READ COMMITTED`, a search path that lists the temporary schema last, so that a temporary table of the session of the application, such as one named `job`, does not take the place of a table of the schema, and a schema with migrations of a newer version of kern-jobs counted as up to date, so a process of the previous version that starts during a rolling deploy applies no migration.
+- `migrateJobs` rejects with `TypeError` before it runs a statement if [`checkSchemaName`](producer.md#schema) rejects the schema name, `notifications` is neither a boolean nor `undefined`, or the target is not a driver, a database, or a `Db`.
 - A migration that fails rejects with the `MigrationError` of kern-migrations.
 
 ## Check of a worker
@@ -45,7 +46,8 @@ These rules apply from kern-jobs 1.0; a migration of a 0.x release may break the
 
 - It rejects while the schema lacks a migration of the history, also a schema that does not exist, with an `Error` that names `migrateJobs` and the pending migrations.
 - It resolves for a schema with migrations of a newer version of kern-jobs.
-- It reads the table of versions with at most two statements on the pool and changes nothing.
+- It resolves to whether the jobs of the schema notify the workers: both notification triggers fire for ordinary writes ([Notifications](notifications.md#setting-of-an-installation)); a schema that lacks one of them, as a newer version of kern-jobs may leave it, does not notify.
+- It reads the table of versions with at most two statements and the modes of the triggers with one, on the pool, and changes nothing; the read of the modes needs no privilege on the job table, so a worker of a role that cannot alter the table reads them.
 
 ## Dependencies
 

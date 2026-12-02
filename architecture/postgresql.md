@@ -23,6 +23,7 @@ Producers must enqueue, also by the [SQL function](enqueue.md#sql-function), and
 - Fail runs one explicit transaction, started at `READ COMMITTED`, on a connection that it owns until the transaction ends.
 - Complete, heartbeat, and each reaper statement are single autocommit statements.
 - `migrateJobs` runs its migrations in transactions at `READ COMMITTED` on a connection that it reserves, or in the transaction of the `Database` that it is given ([Migrations](migrations.md#migratejobs)).
+- In an installation that has the notifications on, a transaction that inserts a job or makes one claimable sooner sends a notification, which serializes its commit with the commits of the other transactions that notify and keeps it from being prepared for a two-phase commit ([Notifications](notifications.md#costs)).
 
 ## Time
 

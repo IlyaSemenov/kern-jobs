@@ -61,6 +61,9 @@ A statement that also runs on the executor of an application, such as an enqueue
   [Leases](leases.md#heartbeat) describes why they need a connection of their own.
   A heartbeat that PostgreSQL rejected keeps the session, and after a connection error, the worker closes it and opens another one.
   The session holds the lock of the worker id, which kern-db releases before it returns the connection to the pool ([Leases](leases.md#jobs-of-an-ended-worker)).
+- A worker of an installation whose jobs notify subscribes to their channel by `listen` of its driver, which keeps one listening connection outside its pool for the subscriptions of all its workers, opens it for the first of them, closes it after the last, and reconnects it by itself ([Notifications](notifications.md#subscription-of-a-worker)).
+  The worker closes its subscription when it stops, and never the driver.
+  A driver whose `listen` throws `ListenNotSupportedError`, such as a custom one, of postgres.js over a client of another copy of postgres.js, or of node-postgres over a pool with `verify`, leaves the worker to its poll.
 - The worker cancels no statement: the drivers of kern-db cannot, so a statement in flight when `stop` gives up ends in the background, bounded only by the timeouts of the client and the server ([Worker](worker.md#stopping)).
 - The worker waits for the release of a connection, which a driver may finish asynchronously, and a failed release does not change the outcome of the statements on the connection: fail and requeue still return their outcome or throw their error, and the worker reports the failure as `release-error`.
 

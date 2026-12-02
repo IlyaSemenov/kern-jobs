@@ -27,7 +27,7 @@ features:
   - title: Sequential queues
     details: Run jobs for the same entity one at a time, such as updates to the same account.
   - title: Concurrent workers
-    details: Run several handlers at once in each worker and several worker processes on one database.
+    details: Run several handlers at once in each worker and several worker processes on one database, and turn on LISTEN/NOTIFY to wake idle workers as soon as a job commits.
   - title: Recurring jobs
     details: Enqueue jobs on a cron schedule without duplicates across workers.
   - title: Tenant-aware scopes

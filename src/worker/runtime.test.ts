@@ -1,13 +1,22 @@
-// Worker runtime: the drivers it runs on, a failed release of a connection, the check of its schema before it claims and reaps, its state and readiness, slots taken until settlement, a long settlement beside the heartbeat of other jobs, zombies of reclaimed jobs, lease origins of claims, heartbeats one at a time, claiming only with a working heartbeat, aborts of lost and unconfirmed leases, the jobs of a previous worker of an id and a worker whose id a running one holds, retries, terminal and unprintable errors, partial failures of batches, and stopping.
+// Worker runtime: the drivers it runs on, a failed release of a connection, the check of its schema before it claims and reaps, its state and readiness, slots taken until settlement, the notifications that wake it between its polls and its subscription to them, a long settlement beside the heartbeat of other jobs, zombies of reclaimed jobs, lease origins of claims, heartbeats one at a time, claiming only with a working heartbeat, aborts of lost and unconfirmed leases, the jobs of a previous worker of an id and a worker whose id a running one holds, retries, terminal and unprintable errors, partial failures of batches, and stopping.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import * as timers from "node:timers/promises"
 
-import { type Connection, type Driver, identifier, QueryError, queryOn, sql } from "kern-orm/db"
+import {
+  type Connection,
+  type Driver,
+  identifier,
+  ListenNotSupportedError,
+  QueryError,
+  queryOn,
+  sql,
+} from "kern-orm/db"
 import { nodePostgresDriver } from "kern-orm/db/node-postgres"
 import { waitForLockedStatement } from "kern-orm/testing"
 import pg from "pg"
 
+import { checkJobSchema, migrateJobs } from "../migration/migrate"
 import { defineSchedule, toWorkerSchedule } from "../schedule/schedule"
 import { enqueue, enqueueItems } from "../sql/enqueue"
 import { toStatementLabel } from "../sql/statement"
@@ -31,7 +40,8 @@ import { claimPlain } from "./db/claim"
 import * as t from "./db/types"
 import { type Proxy, proxyTo } from "./faults/proxy"
 import { HandlerAbort } from "./heartbeat"
-import type { WorkerTask } from "./runtime"
+import { notificationChannel } from "./notifications"
+import type { RuntimeOptions, WorkerTask } from "./runtime"
 import {
   createAcquireOnlyDriver,
   reapNow,
@@ -39,7 +49,9 @@ import {
   startTestWorker,
   stopTestWorkers,
   terminateBackends,
+  terminateListener,
   testTimings,
+  watchDriver,
 } from "./test-harness"
 
 let testSchema: TestSchema
@@ -251,6 +263,7 @@ describe("schema check", () => {
       async checkSchema() {
         if (++checks <= 2) throw failure
         statementsBeforePass = statements
+        return { notifications: false }
       },
       onEvent: log.onEvent,
     })
@@ -260,7 +273,7 @@ describe("schema check", () => {
     expect([checks, statementsBeforePass]).toEqual([3, 0])
   })
 
-  test("a stop during the check of the schema waits for it, and the worker then neither claims nor reaps", async () => {
+  test("a stop during the check of the schema waits for it, and the worker then neither claims, nor reaps, nor listens", async () => {
     // A job of a dead worker whose lease expired, which a reaper would return, and a pending job to claim.
     const hourAgo = new Date(Date.now() - 3600_000)
     await enqueue(testSchema.conn, testSchema.table, { task: "t", now: hourAgo })
@@ -278,6 +291,7 @@ describe("schema check", () => {
     const checked = Promise.withResolvers<void>()
     openAll.push(() => checked.resolve())
     let statements = 0
+    let listens = 0
     const heartbeatSource = testSchema.createDriver({ max: 1 })
     const worker = startTestWorker(testSchema, {
       driver: {
@@ -286,6 +300,10 @@ describe("schema check", () => {
           statements++
           return testSchema.driver.execute(statement)
         },
+        listen(channel, handlers) {
+          listens++
+          return testSchema.driver.listen(channel, handlers)
+        },
       },
       heartbeatSource,
       tasks: { t: { handler: () => {} } },
@@ -293,6 +311,7 @@ describe("schema check", () => {
       async checkSchema() {
         checking.resolve()
         await checked.promise
+        return { notifications: true }
       },
       onEvent: log.onEvent,
     })
@@ -303,7 +322,7 @@ describe("schema check", () => {
     expect(stopped).toBe(false)
     checked.resolve()
     await stop
-    expect([statements, log.all("reap"), log.all("start")]).toEqual([0, [], []])
+    expect([statements, listens, log.all("reap"), log.all("start")]).toEqual([0, 0, [], []])
     expect((await jobs(testSchema.conn.query)).map(job => job.state)).toEqual(["active", "pending"])
     // The pool of one connection gives it once the heartbeat has released it.
     expect(await queryOn(heartbeatSource)`select 1`.get(t.integer)).toBe(1)
@@ -320,7 +339,7 @@ describe("state", () => {
       driver: testSchema.createDriver({ pauses: ["claim_peek"] }),
       heartbeatSource: testSchema.createDriver({ max: 1 }),
       tasks: { t: { handler: () => {} } },
-      checkSchema: () => checked.promise,
+      checkSchema: () => checked.promise.then(() => ({ notifications: false })),
     })
     void worker.ready.then(() => (resolved = true))
     await sleep(50)
@@ -504,6 +523,211 @@ describe("slots", () => {
     await log.waitFor("settled", e => e.claim.id === other.id)
     expect(await jobs(testSchema.conn.query)).toEqual([])
   }, 20_000)
+})
+
+describe("notifications", () => {
+  /** Time in milliseconds within which a notification starts a job, far below the poll interval of the workers of these tests. */
+  const window = 5000
+  const pollInterval = 30
+
+  /**
+   * Turns the notifications of the test schema on and starts a worker of task `t` on a watched driver, which checks the schema as a worker of an application does and sleeps a poll interval of 30 seconds.
+   * It resolves once the worker listens and sleeps, unless `idle` is false, such as for a worker that does not listen.
+   */
+  async function startNotifiedWorker(
+    o: Partial<RuntimeOptions> & { listen?: Driver["listen"]; idle?: boolean } = {},
+  ) {
+    const { listen, idle = true, driver = testSchema.driver, ...options } = o
+    await migrateJobs(testSchema.driver, { schemaName: testSchema.name, notifications: true })
+    const log = recordEvents()
+    const watched = watchDriver(driver, { listen })
+    const worker = startTestWorker(testSchema, {
+      tasks: { t: { handler: () => {} } },
+      pollInterval,
+      checkSchema: database => checkJobSchema(database, testSchema.name),
+      onEvent: log.onEvent,
+      ...options,
+      driver: watched.driver,
+    })
+    if (idle) await watched.idle(worker)
+    return { worker, log, watched }
+  }
+
+  /** Sends a notification with a payload on the channel of kern-jobs, as a write of a job of that schema would. */
+  const notify = (payload: string) =>
+    queryOn(testSchema.conn)`select pg_notify(${notificationChannel}, ${payload})`
+
+  test("a job that commits while the worker sleeps starts within the window, and an open transaction and a rollback start no claim cycle", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    const producer = await testSchema.connect()
+    const peeks = watched.peeks
+    await producer.query`begin`
+    await enqueue(producer, testSchema.table, { task: "t" })
+    await producer.query`rollback`
+    await producer.query`begin`
+    const job = await enqueue(producer, testSchema.table, { task: "t" })
+    // Notifications arrive in the order of their commits, so one of the rollback would have arrived before this one, which is not of the schema.
+    await notify("after the rollback")
+    await watched.received("after the rollback")
+    await sleep(100)
+    expect([watched.peeks, log.all("start")]).toEqual([peeks, []])
+    const committedAt = Date.now()
+    await producer.query`commit`
+    await log.waitFor("start", e => e.claim.id === job.id, window)
+    expect(Date.now() - committedAt).toBeLessThan(window)
+    expect(watched.peeks).toBeGreaterThan(peeks)
+  })
+
+  test("a notification of another schema starts no claim cycle", async () => {
+    const { watched } = await startNotifiedWorker()
+    const peeks = watched.peeks
+    await notify(`${testSchema.name}_other`)
+    await watched.received(`${testSchema.name}_other`)
+    await sleep(100)
+    expect(watched.peeks).toBe(peeks)
+  })
+
+  test("a job that commits after the snapshot of a peek starts by the claim cycle that its notification starts after that one", async () => {
+    const { log, watched } = await startNotifiedWorker({
+      driver: testSchema.createDriver({ pauses: ["claim_peek"] }),
+    })
+    // The worker listens and sleeps, so only the notifications of the test start a cycle before the poll.
+    const resume = await pauseAt(testSchema.conn, "claim_peek")
+    openAll.push(() => void resume())
+    const peeks = watched.peeks
+    await notify(testSchema.name)
+    // The activity of a backend shows the start of the text of its statement, where the pause point of the peek is not.
+    await waitForLockedStatement(testSchema.conn, `/* ${toStatementLabel("claim:peek")} */`)
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await watched.received(testSchema.name, 2)
+    expect(watched.peeks).toBe(peeks + 1)
+    await resume()
+    await log.waitFor("start", e => e.claim.id === job.id, window)
+    // The subscription took effect before the paused cycle, so it started no cycle after it.
+    expect(log.all("listening").length).toBe(1)
+  })
+
+  test("a notification starts a claim cycle at once after a cycle that another source started, and after its own cycle claimed nothing, the notifications within the spacing start one cycle, at its end", async () => {
+    const spacing = 2
+    // The cycle before the sleep of the worker claimed nothing, and its subscription started it.
+    const { watched } = await startNotifiedWorker({ notificationSpacing: spacing })
+    const peeks = watched.peeks
+    const startedAt = Date.now()
+    for (let i = 0; i < 10; i++) {
+      await enqueue(testSchema.conn, testSchema.table, { task: "t", runAt: far() })
+    }
+    await watched.received(testSchema.name, 10)
+    await sleep(200)
+    const early = [watched.peeks, Date.now() - startedAt]
+    await sleep(spacing * 1000 + 300)
+    expect(early[1]).toBeLessThan(spacing * 1000)
+    expect([early[0], watched.peeks]).toEqual([peeks + 1, peeks + 2])
+  })
+
+  test("a job whose notification is lost starts at the next poll", async () => {
+    const { log, watched } = await startNotifiedWorker({ pollInterval: 1 })
+    watched.dropping = true
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await watched.received(testSchema.name)
+    await log.waitFor("start", e => e.claim.id === job.id, window)
+    expect(log.all("listening").length).toBe(1)
+  })
+
+  test("after the loss of the listening connection, the worker reports it, listens again, and starts a job that committed meanwhile", async () => {
+    const applicationName = `listener ${testSchema.name}`
+    const { log } = await startNotifiedWorker({
+      driver: testSchema.createDriver({ applicationName }),
+    })
+    await terminateListener(testSchema.conn, applicationName)
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await log.waitFor("start", e => e.claim.id === job.id, window)
+    const types = log.events.map(e => e.type).filter(type => /^(listen|start$)/.test(type))
+    expect(types).toEqual(["listening", "listen-error", "listening", "start"])
+  })
+
+  test("a worker whose driver cannot listen polls without an error, and a failure of its subscription is reported while it polls", async () => {
+    const unsupported = await startNotifiedWorker({
+      listen: () => {
+        throw new ListenNotSupportedError("the test driver cannot listen")
+      },
+      pollInterval: 0.05,
+      idle: false,
+    })
+    await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await unsupported.log.waitFor("settled")
+    expect([unsupported.watched.listens, unsupported.log.all("listen-error")]).toEqual([1, []])
+    await unsupported.worker.stop()
+
+    const closing = new Error("the driver is closing")
+    const failing = await startNotifiedWorker({
+      listen: () => {
+        throw closing
+      },
+      pollInterval: 0.05,
+      idle: false,
+    })
+    await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await failing.log.waitFor("settled")
+    expect(failing.log.all("listen-error").map(e => e.error)).toEqual([closing])
+    await failing.worker.stop()
+
+    // An error that the driver reports to the subscription later, such as of a lost connection.
+    const listening = await startNotifiedWorker()
+    const lost = new Error("the listening connection was lost")
+    listening.watched.handlers!.onError!(lost)
+    expect(listening.log.all("listen-error").map(e => e.error)).toEqual([lost])
+  })
+
+  test("a worker of a schema that has the notifications off, and a worker without tasks, do not listen", async () => {
+    const log = recordEvents()
+    const off = watchDriver(testSchema.driver)
+    const worker = startTestWorker(testSchema, {
+      driver: off.driver,
+      tasks: { t: { handler: () => {} } },
+      checkSchema: database => checkJobSchema(database, testSchema.name),
+      onEvent: log.onEvent,
+    })
+    await worker.ready
+    const withoutTasks = await startNotifiedWorker({ tasks: {}, idle: false })
+    await withoutTasks.worker.ready
+    await sleep(100)
+    expect([off.listens, withoutTasks.watched.listens]).toEqual([0, 0])
+  })
+
+  test("stop closes the subscription at its call, also a stop that is forced while a handler runs", async () => {
+    const stopped = await startNotifiedWorker()
+    const stop = stopped.worker.stop()
+    expect(stopped.watched.closes).toBe(1)
+    await stop
+
+    const gates = createGates()
+    const forced = await startNotifiedWorker({ tasks: { t: gates.task } })
+    await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await forced.log.waitFor("start")
+    const force = forced.worker.stop({ force: true })
+    expect(forced.watched.closes).toBe(1)
+    await expect(force).rejects.toThrow("The worker stop was forced")
+    expect([stopped.watched.closes, forced.watched.closes]).toEqual([1, 1])
+  })
+
+  test("a stop from a handler that the driver calls before its listen returns closes the subscription", async () => {
+    const failed = new Error("the listening connection failed")
+    let stop: Promise<void> | undefined
+    const started = await startNotifiedWorker({
+      // As a driver whose connection fails while it subscribes.
+      listen(channel, handlers) {
+        handlers.onError?.(failed)
+        return testSchema.driver.listen(channel, handlers)
+      },
+      onEvent(event) {
+        if (event.type === "listen-error") stop = started.worker.stop()
+      },
+      idle: false,
+    })
+    await started.worker.ready.catch(() => {})
+    await stop
+    expect([started.watched.listens, started.watched.closes]).toEqual([1, 1])
+  })
 })
 
 describe("heartbeat", () => {

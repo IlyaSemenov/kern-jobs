@@ -14,7 +14,7 @@ Claiming, heartbeats, and the reaper run in rounds, each one at a time: the next
 - `concurrency`: the [slots](#slots) of the worker, 1 by default, an integer from 1 to 2^31 − 1, the largest limit of a statement.
 - `id`: the name of the worker in the rows it claims and in the key of the lock that tells whether it runs, by default of its host, its process id, and a random suffix; [storable text](README.md#terms) that is not empty, which no other running worker of the [installation](README.md#terms) may have ([Leases](leases.md#jobs-of-an-ended-worker)).
 - `lease`: the lease in seconds of tasks without one, 60 by default, in the [range of a lease](producer.md#task-definitions).
-- `pollInterval`: seconds between claim cycles while slots are free, 1 by default.
+- `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, 1 by default; a [wake](#slots) starts a claim cycle sooner.
 - `reaper`: `false`, or `interval`, 5 seconds by default, and `limit`, 100 jobs per batch by default, of the [reaper](#reaper).
 - `runHandler`: the wrapper of every handler of [Tasks](#tasks).
 - `onError`: the receiver of [errors](#errors).
@@ -70,7 +70,8 @@ Before its first claim, the worker checks that its schema has applied the migrat
 - Until the check passes, the worker neither claims nor starts its reaper: it reports the failure and checks again after the poll interval, also when the check itself fails, such as without a connection.
 - The heartbeat starts with the worker, before the check: without claims, it needs no table.
 - Once the check passes, the worker does not check again.
-- The runtime takes the check as its option `checkSchema` and trusts the schema without one, as the tests of the runtime do.
+- The check also tells whether the jobs of the installation notify the workers, and the worker then subscribes to them ([Notifications](notifications.md#subscription-of-a-worker)).
+- The runtime takes the check as its option `checkSchema`; without one, as in tests of the runtime, it trusts the schema and does not subscribe.
 
 ## Readiness
 
@@ -89,7 +90,8 @@ The worker becomes ready once such a statement has returned and the heartbeat is
 
 - A worker has `concurrency` slots, and a job takes a slot from its claim until its settlement ends, not until its handler returns, so a slow settlement, such as a fail that waits for a producer, does not let the worker run more jobs than its slots.
 - A handler that ignores its abort keeps its slot until it returns.
-- A freed slot starts a claim cycle at once; while slots are free, the worker also claims every poll interval.
+- While slots are free, the worker claims every poll interval, from the end of a round of the claim loop to the start of the next, and a wake starts a round sooner: a freed slot and a heartbeat that recovers at once, and, for a worker that [listens](notifications.md#subscription-of-a-worker), a subscription that takes effect at once and a notification of its installation by the [spacing](notifications.md#spacing).
+- Every source of a wake calls `wake` of the claim loop of `worker/loop.ts`, and none runs a cycle of its own; a round of a worker without a free slot or a healthy heartbeat sends no claim statement, whatever woke it.
 
 ## Claiming
 
@@ -157,7 +159,7 @@ A producer that holds the key of an expired job does not stop the return of othe
 A later call returns the promise of the first, and its `abortAfter` and `timeout` change nothing, so that a caller cannot cut short the stop of another; its `force` gives up the stop in progress.
 It runs these phases:
 
-1. At once, the worker starts no claim cycle and no check of a schedule, and the cycle in flight sends no further claim statement; the heartbeat keeps the leases of the running jobs, and handlers that end are settled as usual.
+1. At once, the worker starts no claim cycle and no check of a schedule, and the cycle in flight sends no further claim statement; it closes its subscription to notifications within the call, also of a stop with `force`, and leaves the listening connection to the driver; the heartbeat keeps the leases of the running jobs, and handlers that end are settled as usual.
 2. At `abortAfter`, or at `timeout` if it comes first, the worker aborts the signals of the handlers that still run with `stop`.
 3. Once the claim cycle, the check of the schema, and the check of a schedule in flight, also the function of its scopes, have returned and every handler and its settlement have ended, it stops the reaper and the heartbeat, closes the session of the heartbeat, and resolves.
 
@@ -194,6 +196,7 @@ Both listen with `process.on` and treat a later signal of either kind by its tim
 - `backoff` and `settlement`: the worker could not determine the delay of a retry and took `defaultBackoff`, as [Settlement](#settlement) lists, or a settlement statement failed; with the task and the metadata of the job.
 - `schema`: the schema is not up to date, or its check failed.
 - `schedule`: the check of a schedule failed; with the schedule ID.
+- `listen`: the subscription of the worker to notifications failed: its connection or a reconnection, which the driver tries again, or `listen` itself, which the worker does not call again; the worker polls ([Notifications](notifications.md#subscription-of-a-worker)).
 - `claim`, `heartbeat`, `reaper`, and `release`: a claim cycle, a heartbeat, a reaper round, or the release of a connection or of the lock of the id on it failed; `claim` also reports a failed return of the jobs of the id and a claim that returned after the deadline of its lease, whose job the worker failed without running its handler, and `heartbeat` a heartbeat whose lock of the id another session holds.
 - `worker`: an unexpected failure of the runtime, such as a defect.
 

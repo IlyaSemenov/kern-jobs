@@ -205,6 +205,6 @@ where state = 'active' and query like '/* kern-jobs:%'
 Run it as a role that sees the statements of the roles of your application, such as one granted `pg_read_all_stats`: PostgreSQL shows another role `<insufficient privilege>` in place of their text.
 
 The comment names the statement, such as `/* kern-jobs:claim:plain */` of a worker that takes jobs, or `/* kern-jobs:enqueue:one */` of an enqueue on a connection of your client.
-To find the statements of one area, filter by its name, such as `'/* kern-jobs:settle:%'` for the statements that record the results of jobs; the areas are `enqueue`, `admin`, `claim`, `heartbeat`, `worker`, `reap`, `settle`, and `schedule`.
+To find the statements of one area, filter by its name, such as `'/* kern-jobs:settle:%'` for the statements that record the results of jobs; the areas are `enqueue`, `admin`, `claim`, `heartbeat`, `worker`, `reap`, `settle`, `schedule`, `transfer`, and `migrate`, whose `/* kern-jobs:migrate:lock */` locks the job table when `migrateJobs` changes the [notifications](../workers/#start-jobs-as-soon-as-they-are-enqueued).
 
-Transaction control, such as `BEGIN` and `COMMIT`, the settings of a transaction or a connection, the lock of the worker `id`, migrations, and the check of the schema when a worker starts carry no comment.
+Transaction control, such as `BEGIN` and `COMMIT`, the settings of a transaction or a connection, the lock of the worker `id`, the statements of `migrateJobs` other than its lock of the job table, and the check of the schema when a worker starts carry no comment.

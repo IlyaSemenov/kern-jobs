@@ -56,6 +56,14 @@ Measurements come from one machine without network, so they compare designs rath
 - [kern-jobs applies its own migrations](migrations/own-history.md), on a driver of kern-db rather than on the client of the application.
 - [The application calls `migrateJobs`, and a worker only checks](migrations/explicit-call.md): a worker does not migrate at its start.
 
+## Notifications
+
+- [An installation turns the notifications on](notifications/opt-in.md), rather than every installation paying for `NOTIFY` in the commits of its producers.
+- [Every call of `migrateJobs` sets the notifications](notifications/set-by-migrate-jobs.md): a call without the option turns them off, rather than keeping the setting that it finds.
+- [Triggers send the notifications](notifications/triggers.md), for every writer of the job table, rather than `pg_notify` in each statement.
+- [One channel, with the schema as the payload](notifications/one-channel.md), rather than a channel of each schema.
+- [Notifications are spaced after a notification that finds no job](notifications/spacing.md) by 50 ms, which bounds the cycles of idle workers under the enqueues of other tasks.
+
 ## Settlement
 
 - [Merge on failure by the key mode of the pending job](settlement/merge-on-failure.md).

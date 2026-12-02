@@ -115,6 +115,7 @@ For example, with `delay` 2 and `maxWait` 10, events every 0.5 seconds from 0 to
 
 ## Accepted limitations
 
+- In an installation that has the notifications on, an enqueue that inserts a job or moves one earlier sends a notification at the commit of its transaction, with the [costs](notifications.md#costs) of one.
 - Every enqueue on the key of a pending job writes a new row version, and `replace` and `debounce` usually move `run_at`, which the ready indexes contain, so their updates are not HOT and add index entries; vacuum reclaims them, and a sustained rate on one key, such as 1000 enqueues a second, is not measured.
 - The JSON array of `enqueueMany` is one text parameter, which PostgreSQL limits to 1 GB, and the client holds it in memory.
   The statement of many jobs that all merge into pending jobs, in `debounce` mode with `resetAttempts`, took about 17, 190, and 970 ms for 1,000, 10,000, and 40,000 jobs under a generic plan; more jobs, and the serialization and the mapping of the results in JavaScript, are not measured.

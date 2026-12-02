@@ -72,6 +72,10 @@ export type WorkerEvent =
   | { type: "claim-error"; error: unknown }
   // The check of the schema failed; the worker takes no jobs and checks again after the poll interval.
   | { type: "schema-error"; error: unknown }
+  // The subscription of the worker to the notifications of its installation took effect: after its first `LISTEN`, and after each reconnection.
+  | { type: "listening" }
+  // The subscription failed, and the worker polls: the driver reported an error of its listening connection, which it tries again, or `listen` threw, which the worker does not call again.
+  | { type: "listen-error"; error: unknown }
   // Evaluating this schedule failed; the worker continues with the next schedule.
   | { type: "schedule-error"; id: string; error: unknown }
   // The driver failed to release a connection, or the lock of the worker id on it; the outcome of the statements on it stands.

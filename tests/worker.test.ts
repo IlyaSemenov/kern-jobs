@@ -1,10 +1,12 @@
-// Workers through the public API on the drivers that the documentation connects: jobs that `createJobs` enqueued run with their payloads and metadata, the errors of handlers decide their retries and reach `onError`, a batch retries only the items that its handler reports as failed and fails for good with them, a job that failed for good runs again after `jobs.retry`, a job taken too late to keep its lease fails without running, and `stop` aborts the signal of a running handler, whose job returns without spending its attempt.
+// Workers through the public API on the drivers that the documentation connects: jobs that `createJobs` enqueued run with their payloads and metadata, the errors of handlers decide their retries and reach `onError`, a batch retries only the items that its handler reports as failed and fails for good with them, a job that failed for good runs again after `jobs.retry`, a job taken too late to keep its lease fails without running, `stop` aborts the signal of a running handler, whose job returns without spending its attempt, and with the notifications that `migrateJobs` turned on, a job that commits starts long before the next poll, also on a worker of a role that cannot alter the job table.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { setTimeout as sleep } from "node:timers/promises"
 
 import { createJobs, defineTask, fixedBackoff, type JobFailure, type JobInfo } from "kern-jobs"
 import { nodePostgresDriver } from "kern-jobs/drivers/node-postgres"
 import { postgresJsDriver } from "kern-jobs/drivers/postgres-js"
+import { migrateJobs } from "kern-jobs/migrations"
 import {
   BatchItemsError,
   defineManifest,
@@ -22,13 +24,91 @@ import postgres from "postgres"
 
 import { createTestSchema, databaseUrl, type TestSchema } from "../testing/database"
 
-const drivers: [string, () => Driver][] = [
-  ["postgres.js", () => postgresJsDriver(postgres(databaseUrl(), { max: 3 }))],
+/** Drivers of the test database, whose connections take `role` as their role when it is given. */
+const drivers: [string, (role?: string) => Driver][] = [
+  [
+    "postgres.js",
+    role =>
+      postgresJsDriver(
+        postgres(databaseUrl(), {
+          max: 3,
+          ...(role ? { connection: { options: `-c role=${role}` } } : {}),
+        }),
+      ),
+  ],
   [
     "node-postgres",
-    () => nodePostgresDriver(new pg.Pool({ connectionString: databaseUrl(), max: 3 })),
+    role =>
+      nodePostgresDriver(
+        new pg.Pool({
+          connectionString: databaseUrl(),
+          max: 3,
+          ...(role ? { options: `-c role=${role}` } : {}),
+        }),
+      ),
   ],
 ]
+
+/**
+ * Wraps the driver of a worker so that a test counts the peeks that start its claim cycles, and waits until the worker listens for notifications and sleeps.
+ */
+function watchWorkerDriver(driver: Driver) {
+  let answered = 0
+  // `idle` keeps `onListening` of the driver from the worker.
+  let holding = false
+  const held = Promise.withResolvers<void>()
+  // Tells the worker that it listens.
+  let tell: (() => void) | undefined
+  let answer: (() => void) | undefined
+  const watched = {
+    /** Number of peeks that the worker sent. */
+    peeks: 0,
+    /**
+     * Resolves once the worker listens and sleeps, so that the next claim cycle before its poll is one that a notification starts.
+     * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the answer to the peek of that cycle, which finds no job.
+     * Call it as the worker starts, before its driver listens.
+     */
+    async idle(worker: Pick<Worker, "ready">): Promise<void> {
+      holding = true
+      await worker.ready
+      await held.promise
+      holding = false
+      const sent = watched.peeks
+      const peeked = Promise.withResolvers<void>()
+      answer = () => {
+        if (answered > sent) peeked.resolve()
+      }
+      tell!()
+      await peeked.promise
+    },
+    driver: {
+      ...driver,
+      async execute(statement) {
+        const isPeek = statement.text.startsWith("/* kern-jobs:claim:peek */")
+        if (isPeek) watched.peeks++
+        try {
+          return await driver.execute(statement)
+        } finally {
+          if (isPeek) {
+            answered++
+            answer?.()
+          }
+        }
+      },
+      listen(channel, handlers) {
+        tell = () => handlers.onListening?.()
+        return driver.listen(channel, {
+          ...handlers,
+          onListening() {
+            if (holding) held.resolve()
+            else handlers.onListening?.()
+          },
+        })
+      },
+    } satisfies Driver,
+  }
+  return watched
+}
 
 const indexProduct = defineTask("search.indexProduct", { maxAttempts: 3 })
   .withPayload<{ productId: string }>()
@@ -370,6 +450,99 @@ for (const [name, createDriver] of drivers) {
       expect((await jobRows()).map(row => row.slice(0, 4))).toEqual([
         ["accounts.sync", "pending", 0, null],
       ])
+    })
+
+    describe("with the notifications on", () => {
+      /** Poll interval of the workers in seconds, far above the window of the tests. */
+      const pollInterval = 30
+      /** Time in milliseconds within which a committed job must start. */
+      const window = 5000
+
+      /**
+       * Starts a worker of `syncAccount` on a watched driver that sleeps the poll interval, and resolves once it listens and sleeps.
+       * `started` resolves to the time at which the handler of the first job starts, or to `Infinity` once the window has passed since `waitForStart` was called.
+       */
+      async function startSleepingWorker(workerDriver: Driver) {
+        const reports: [unknown, WorkerErrorInfo][] = []
+        const watched = watchWorkerDriver(workerDriver)
+        const started = Promise.withResolvers<number>()
+        let starts = 0
+        worker = startWorker(watched.driver, {
+          manifest: defineManifest({
+            tasks: [
+              syncAccount.implement(() => {
+                starts++
+                started.resolve(Date.now())
+              }),
+            ],
+          }),
+          schemaName: testSchema.name,
+          pollInterval,
+          onError: (error, info) => reports.push([error, info]),
+        })
+        await watched.idle(worker)
+        return {
+          watched,
+          reports,
+          starts: () => starts,
+          waitForStart: () => Promise.race([started.promise, sleep(window).then(() => Infinity)]),
+        }
+      }
+
+      test("a job that commits while the worker sleeps a poll interval of 30 seconds starts within a few seconds, and an open transaction and a rollback start nothing", async () => {
+        await migrateJobs(driver, { schemaName: testSchema.name, notifications: true })
+        const { watched, reports, starts, waitForStart } = await startSleepingWorker(driver)
+        const client = await testSchema.pool.connect()
+        try {
+          const jobs = createJobs(() => client, { schemaName: testSchema.name })
+          const peeks = watched.peeks
+          await client.query("begin")
+          await jobs.enqueue(syncAccount, { accountId: "1" })
+          await sleep(300)
+          await client.query("rollback")
+          await sleep(300)
+          expect([watched.peeks, starts()]).toEqual([peeks, 0])
+          await client.query("begin")
+          await jobs.enqueue(syncAccount, { accountId: "2" })
+          await sleep(300)
+          expect([watched.peeks, starts()]).toEqual([peeks, 0])
+          const committedAt = Date.now()
+          await client.query("commit")
+          expect((await waitForStart()) - committedAt).toBeLessThan(window)
+        } finally {
+          client.release()
+        }
+        await worker!.stop()
+        expect([await jobRows(), reports]).toEqual([[], []])
+      }, 20_000)
+
+      test("a worker of a role that cannot alter the job table listens for the notifications that the owner of the schema turned on", async () => {
+        const role = `worker_${testSchema.name}`
+        const schemaName = `"${testSchema.name}"`
+        await migrateJobs(driver, { schemaName: testSchema.name, notifications: true })
+        await testSchema.pool.query(`
+            create role ${role};
+            grant usage on schema ${schemaName} to ${role};
+            grant select, insert, update, delete on all tables in schema ${schemaName} to ${role};
+            grant usage on all sequences in schema ${schemaName} to ${role}`)
+        const restricted = createDriver(role)
+        try {
+          const { reports, waitForStart } = await startSleepingWorker(restricted)
+          // The role cannot change the notifications: a call without the option would turn them off.
+          await expect(migrateJobs(restricted, { schemaName: testSchema.name })).rejects.toThrow(
+            "must be owner of table job",
+          )
+          const committedAt = Date.now()
+          await createTestJobs().enqueue(syncAccount, { accountId: "3" })
+          expect((await waitForStart()) - committedAt).toBeLessThan(window)
+          await worker!.stop()
+          expect([await jobRows(), reports]).toEqual([[], []])
+        } finally {
+          await worker?.stop()
+          await restricted.close()
+          await testSchema.pool.query(`drop owned by ${role}; drop role ${role}`)
+        }
+      }, 20_000)
     })
   })
 }

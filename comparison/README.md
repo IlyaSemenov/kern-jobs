@@ -36,6 +36,7 @@ When changing a project's version, recheck all its comparison items against the 
 - [Schedules](schedules.md)
 - [Leases](leases.md)
 - [Stopping](stopping.md)
+- [Dispatch](dispatch.md)
 - [Database clients](database-clients.md)
 - [Migrations](migrations.md)
 - [Administration](administration.md)
@@ -46,7 +47,7 @@ When changing a project's version, recheck all its comparison items against the 
 
 Scenarios worth comparing that the topics do not cover yet:
 
-- The delay from an enqueue to the start of its job, with polling and with LISTEN/NOTIFY.
+- The measured delay from an enqueue to the start of its job, with polling and with LISTEN/NOTIFY.
 - Claiming from many queues at once under load.
 
 ## Writing a record

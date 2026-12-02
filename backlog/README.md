@@ -20,7 +20,9 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Enqueue in an explicit transaction](enqueue-in-an-explicit-transaction.md): `jobs.using(client).enqueue(…)`.
 - [Placement of the job table](placement-of-the-job-table.md): a table in a schema of the application or of each tenant, and partitions by scope.
 - [Workers across tenant schemas](workers-across-tenant-schemas.md): durable discovery of tenant-local jobs and restoring one tenant while others run.
-- [Wakeup without polling](wakeup-without-polling.md): LISTEN/NOTIFY and a timer at the nearest `run_at`.
+- [Wakeup at the run time](wakeup-at-run-time.md): a timer at the nearest `run_at`, so that a delayed job starts without waiting for the poll.
+- [A longer poll interval by default](longer-poll-interval.md): fewer claim statements of idle workers in an installation that has the notifications on.
+- [Spacing of notifications under more load](notification-spacing-under-load.md): 64 idle workers, and a stream of jobs that are due at once.
 - [Transactional handlers](transactional-handlers.md): writes of a handler commit with the completion of its job.
 - [Strict FIFO queues](strict-fifo-queues.md): a failed head blocks its queue.
 - [Accumulating payloads](accumulating-payloads.md): items that a batch keeps once, and batches of thousands of items.
@@ -42,6 +44,7 @@ Ideas that wait for an application that needs them, or that are not planned.
 - [Slots reserved by priority](slots-reserved-by-priority.md): slots that only urgent jobs take.
 - [Priority within a queue](priority-within-a-queue.md): a shorter wait of an urgent job behind the background jobs of its queue, which still run one at a time.
 - [Transfer from pg-boss](transfer-from-pg-boss.md): moving the pending jobs of pg-boss into kern-jobs, as from Graphile Worker.
+- [Notifications off for one transaction](notifications-off-for-a-transaction.md): a bulk load or a prepared transaction in an installation that has the notifications on.
 
 ## Keeping the backlog
 

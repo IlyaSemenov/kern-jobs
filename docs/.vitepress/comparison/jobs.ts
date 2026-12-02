@@ -1618,12 +1618,12 @@ export const jobsMatrix = defineMatrix({
           title: "Wake on enqueue",
           description:
             "Start a new job soon after its enqueue commits, by LISTEN/NOTIFY, rather than at the next poll of an idle worker.",
+          research: research("dispatch.md#a-job-that-commits-while-the-workers-are-idle"),
           cells: {
             kern: {
-              status: "unsupported",
-              note: "A worker with a free slot polls every second, or `pollInterval`.",
-              href: "/workers/#run-several-jobs-at-once",
-              plan: backlog("wakeup-without-polling.md"),
+              status: "supported",
+              note: "With `notifications` of `migrateJobs`, off by default.",
+              href: "/workers/#start-jobs-as-soon-as-they-are-enqueued",
             },
             graphile: {
               status: "supported",
@@ -1647,8 +1647,13 @@ export const jobsMatrix = defineMatrix({
           title: "Wake when a delayed job is due",
           description:
             "Start a delayed job at its run time by a timer, rather than at the next poll of an idle worker after the job is due.",
+          research: research("dispatch.md#a-job-that-becomes-due-later"),
           cells: {
-            kern: { status: "unsupported", plan: backlog("wakeup-without-polling.md") },
+            kern: {
+              status: "unsupported",
+              note: "Polling finds the delayed jobs.",
+              plan: backlog("wakeup-at-run-time.md"),
+            },
             graphile: {
               status: "unsupported",
               note: "Polling finds the delayed jobs.",

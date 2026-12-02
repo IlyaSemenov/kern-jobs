@@ -31,6 +31,7 @@ export type StatementOperation =
   | "admin:delete-job"
   | "admin:delete-pending"
   | "admin:delete-failed"
+  | "migrate:lock"
   | "claim:peek"
   | "claim:plain"
   | "claim:queued"

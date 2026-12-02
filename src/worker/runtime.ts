@@ -1,7 +1,14 @@
-// Runtime of a worker: checks its schema, returns the jobs of a previous worker of its id, claims jobs of its tasks into free slots, runs their handlers under kept leases, settles them, runs the reaper, and tells its readiness and state.
-// Claims and settlements use the pool of the worker; heartbeats use a connection of their own.
+// Runtime of a worker: checks its schema, returns the jobs of a previous worker of its id, claims jobs of its tasks into free slots, at each poll interval and when a notification of its installation arrives, runs their handlers under kept leases, settles them, runs the reaper, and tells its readiness and state.
+// Claims and settlements use the pool of the worker; heartbeats use a connection of their own, and notifications the listening connection of the driver.
 
-import { createDatabase, type Database, type Driver, type StatementExecutor } from "kern-orm/db"
+import {
+  createDatabase,
+  type Database,
+  type Driver,
+  ListenNotSupportedError,
+  type ListenSubscription,
+  type StatementExecutor,
+} from "kern-orm/db"
 
 import type { WorkerSchedule } from "../schedule/schedule"
 import type { JobTable } from "../sql/job-table"
@@ -18,6 +25,7 @@ import type { FailOptions } from "./db/settlement"
 import type { WorkerEvent } from "./events"
 import { type HandlerAbort, type KeptLease, startHeartbeat } from "./heartbeat"
 import { type Loop, maxInterval, monotonicNow, startLoop } from "./loop"
+import { createNotificationWake, notificationChannel } from "./notifications"
 import {
   type BatchFailure,
   checkBatchReport,
@@ -80,15 +88,18 @@ export interface RuntimeOptions {
   abortMargin?: number | undefined
   /** Seconds between claim cycles while slots are free. */
   pollInterval: number
+  /** Seconds from the start of a claim cycle that a notification started and that claimed nothing, before which a notification starts no other cycle; `defaultNotificationSpacing` when omitted. */
+  notificationSpacing?: number | undefined
   /** Recurring enqueues evaluated independently of free handler slots. */
   schedules?: readonly WorkerSchedule[] | undefined
   /** Reaper of the worker, seconds between its rounds and jobs per batch, or `false` to run none. */
   reaper: false | { interval: number; limit: number }
   /**
    * Checks the schema of the job table on the database of the worker, and rejects while the worker must not use it, such as before its migrations are applied.
-   * The worker claims and reaps nothing until it resolves, and calls it again after the poll interval; without it, the worker trusts the schema.
+   * It resolves to whether the jobs of the installation notify the workers, so that the worker listens for them.
+   * The worker claims and reaps nothing until it resolves, and calls it again after the poll interval; without it, the worker trusts the schema and does not listen.
    */
-  checkSchema?(database: Database): Promise<void>
+  checkSchema?(database: Database): Promise<{ notifications: boolean }>
   /** Receives every event synchronously; an error it throws is ignored. */
   onEvent?(event: WorkerEvent): void
 }
@@ -170,6 +181,9 @@ function toWorkerLock(table: JobTable, id: string): { key: string; busyMessage: 
     busyMessage: `Worker id ${id} is in use in schema ${table.schemaName}; this worker takes no jobs until the id is free`,
   }
 }
+
+/** Seconds of the spacing of the claim cycles that notifications start after one of them claimed nothing. */
+export const defaultNotificationSpacing = 0.05
 
 /** Maximum number of jobs that one batch of the return at the start of a worker returns. */
 const recoveryLimit = 100
@@ -402,6 +416,38 @@ export function startRuntime(o: RuntimeOptions): Worker {
   }
   if (schemaChecked) startMaintenance()
 
+  const notificationWake = createNotificationWake({
+    wake: () => claimLoop.wake(),
+    spacing: o.notificationSpacing ?? defaultNotificationSpacing,
+  })
+  let subscription: ListenSubscription | undefined
+  /**
+   * Subscribes the worker to the notifications of the jobs of its installation on the listening connection of its driver, which the driver keeps and reconnects.
+   * A notification of its schema wakes the claim loop, and so does the subscription each time it takes effect, since jobs may have committed before it, or while its connection was lost.
+   * A driver that cannot listen leaves the worker to its poll, as a failure of the subscription does, which is reported.
+   */
+  function startListening() {
+    if (stopping || taskNames.length === 0) return
+    try {
+      const listening = o.driver.listen(notificationChannel, {
+        onNotification(payload) {
+          // The channel is shared by the installations of the database.
+          if (payload === o.table.schemaName) notificationWake.notify()
+        },
+        onListening() {
+          emit({ type: "listening" })
+          claimLoop.wake()
+        },
+        onError: error => emit({ type: "listen-error", error }),
+      })
+      // A handler that `listen` called, such as of an error that the application answers by a stop, may have stopped the worker before it returned.
+      if (stopping) listening.close()
+      else subscription = listening
+    } catch (error) {
+      if (!(error instanceof ListenNotSupportedError)) emit({ type: "listen-error", error })
+    }
+  }
+
   /**
    * Returns the active jobs of the id to pending, or failed on their last attempt, without waiting for their leases, in batches.
    * The worker calls it before its first claim, while its heartbeat holds the lock of the id: the session of the worker that claimed them has ended, such as of a process killed before a restart.
@@ -433,60 +479,78 @@ export function startRuntime(o: RuntimeOptions): Worker {
   let recovered = false
 
   const claimState = createClaimState()
+  /** Runs a round of the claim loop, and resolves to whether it claimed a job. */
+  async function claimRound(): Promise<boolean> {
+    if (!schemaChecked) {
+      let check
+      try {
+        check = await o.checkSchema!(database)
+      } catch (error) {
+        emit({ type: "schema-error", error })
+        return false
+      }
+      schemaChecked = true
+      startMaintenance()
+      if (check.notifications) startListening()
+    }
+    const free = o.concurrency - executions.size
+    if (stopping || free <= 0) return false
+    // A worker that cannot heartbeat could not keep a new lease, and every job it claimed would spend an attempt.
+    waitingForHeartbeat = !heartbeat.healthy()
+    if (waitingForHeartbeat) return false
+    let claimed = false
+    try {
+      if (!recovered) {
+        await recoverJobs()
+        recovered = true
+        // The claim cycle does not check the stop and the heartbeat before its first statement, and both may have changed during the return.
+        if (stopping) return false
+        waitingForHeartbeat = !heartbeat.healthy()
+        if (waitingForHeartbeat) return false
+      }
+      // A worker without tasks claims nothing; one statement proves a connection of the pool beside the heartbeat's.
+      if (taskNames.length === 0) {
+        if (!poolProven) await database.query`select 1`.comment(toStatementLabel("worker:ping"))
+      } else {
+        await claimCycle(
+          db.$queryOn(timedDriver),
+          {
+            worker: id,
+            tasks: taskNames,
+            slots: free,
+            leases,
+            defaultLease: lease,
+            failureMaxAttempts,
+            onClaim(claim) {
+              claimed = true
+              start(claim, sentAt)
+            },
+            proceed: () => !stopping && heartbeat.healthy(),
+          },
+          undefined,
+          claimState,
+        )
+      }
+    } catch (error) {
+      emit({ type: "claim-error", error })
+      return claimed
+    }
+    poolProven = true
+    // The heartbeat may have failed while the statement ran; then the next successful heartbeat makes the worker ready.
+    becomeReady()
+    return claimed
+  }
   const claimLoop: Loop = startLoop(
     async () => {
       if (stopping) return
-      if (!schemaChecked) {
-        try {
-          await o.checkSchema!(database)
-        } catch (error) {
-          emit({ type: "schema-error", error })
-          return
-        }
-        schemaChecked = true
-        startMaintenance()
-      }
-      const free = o.concurrency - executions.size
-      if (stopping || free <= 0) return
-      // A worker that cannot heartbeat could not keep a new lease, and every job it claimed would spend an attempt.
-      waitingForHeartbeat = !heartbeat.healthy()
-      if (waitingForHeartbeat) return
+      // The round serves the notifications before it, whatever started it, and tells the wakes of the next ones whether it claimed.
+      notificationWake.startCycle()
+      let claimed = false
       try {
-        if (!recovered) {
-          await recoverJobs()
-          recovered = true
-          // The claim cycle does not check the stop and the heartbeat before its first statement, and both may have changed during the return.
-          if (stopping) return
-          waitingForHeartbeat = !heartbeat.healthy()
-          if (waitingForHeartbeat) return
-        }
-        // A worker without tasks claims nothing; one statement proves a connection of the pool beside the heartbeat's.
-        if (taskNames.length === 0) {
-          if (!poolProven) await database.query`select 1`.comment(toStatementLabel("worker:ping"))
-        } else {
-          await claimCycle(
-            db.$queryOn(timedDriver),
-            {
-              worker: id,
-              tasks: taskNames,
-              slots: free,
-              leases,
-              defaultLease: lease,
-              failureMaxAttempts,
-              onClaim: claim => start(claim, sentAt),
-              proceed: () => !stopping && heartbeat.healthy(),
-            },
-            undefined,
-            claimState,
-          )
-        }
-      } catch (error) {
-        emit({ type: "claim-error", error })
-        return
+        claimed = await claimRound()
+      } finally {
+        notificationWake.endCycle(claimed)
       }
-      poolProven = true
-      // The heartbeat may have failed while the statement ran; then the next successful heartbeat makes the worker ready.
-      becomeReady()
     },
     { interval: o.pollInterval, onError: error => emit({ type: "claim-error", error }) },
   )
@@ -494,6 +558,9 @@ export function startRuntime(o: RuntimeOptions): Worker {
   /** Stops the worker by the phases of `Worker.stop`. */
   async function stopRuntime(abortAfter: number, timeout: number | undefined) {
     stopping = true
+    // The worker starts no claim cycle any more, so it needs no notification; the listening connection stays with the driver.
+    subscription?.close()
+    notificationWake.stop()
     // A worker that is already ready keeps `ready` resolved.
     ready.reject(new Error("The worker stopped before it was ready"))
     const abortAll = () => {

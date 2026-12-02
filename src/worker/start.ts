@@ -36,6 +36,7 @@ export interface WorkerReaperOptions {
  * - `claim`: taking jobs, or returning the jobs of a dead worker of its id at its start, failed, which the worker tries again after the poll interval, or a job was taken too late to keep its lease, and the worker failed it without running its handler;
  * - `heartbeat`: extending the leases of the running jobs failed, or another running worker holds the id of the worker, which the worker tries again;
  * - `reaper`: returning the jobs of expired leases failed, which the worker tries again;
+ * - `listen`: listening for the notifications of new jobs failed, and the worker finds jobs by its poll: the driver lost its listening connection or failed to reconnect, which it tries again, or the driver could not subscribe the worker at all, which the worker tries again only when it restarts;
  * - `release`: the driver failed to release a connection, or the lock of the id of the worker on it;
  * - `worker`: the worker itself failed unexpectedly and goes on.
  */
@@ -49,7 +50,7 @@ export type WorkerErrorInfo =
     }
   | { source: "backoff" | "settlement"; task: string; job: JobInfo }
   | { source: "schedule"; id: string }
-  | { source: "schema" | "claim" | "heartbeat" | "reaper" | "release" | "worker" }
+  | { source: "schema" | "claim" | "heartbeat" | "reaper" | "listen" | "release" | "worker" }
 
 /** Options of `startWorker`. */
 export interface WorkerOptions {
@@ -68,7 +69,10 @@ export interface WorkerOptions {
   id?: string | undefined
   /** Lease in seconds of the jobs of tasks without a `lease` of their own; 60 by default. */
   lease?: number | undefined
-  /** Seconds between the checks for jobs to run while the worker has free slots; 1 by default. */
+  /**
+   * Seconds between the checks for jobs to run while the worker has free slots; 1 by default.
+   * In a schema whose notifications `migrateJobs` turned on, a job that commits can wake an idle worker before its next poll, and the poll finds the jobs that no notification announces in time, such as those that become due later.
+   */
   pollInterval?: number | undefined
   /**
    * Reaper of the worker, which returns the jobs of expired leases, such as of a worker that died, to pending; `false` to run none, such as when another process runs one.
@@ -154,6 +158,8 @@ function toErrorReport(event: WorkerEvent): [error: unknown, info: WorkerErrorIn
       return [event.error, { source: "heartbeat" }]
     case "reap-error":
       return [event.error, { source: "reaper" }]
+    case "listen-error":
+      return [event.error, { source: "listen" }]
     case "release-error":
       return [event.error, { source: "release" }]
     case "error":
@@ -177,6 +183,7 @@ function logError(error: unknown, info: WorkerErrorInfo): void {
 /**
  * Starts a worker that runs the jobs of the tasks of a manifest until `stop`.
  * It runs on `driver`, a driver of kern-db over the database client of the worker, such as `postgresJsDriver(sql)` of `kern-jobs/drivers/postgres-js`, outside the transactions of the application; the worker keeps one connection of its pool for the heartbeats, so the pool needs at least two connections, and with one it never becomes ready.
+ * In a schema whose notifications `migrateJobs` turned on, it also listens for new jobs on a connection that the driver keeps beside its pool, if the driver can listen.
  * It throws `TypeError` or `RangeError` for a wrong driver or option before it starts anything; a failure of the database later, such as a schema that `migrateJobs` has not created, goes to `onError`, and the worker keeps trying: await `ready` or check `state` to know whether it takes jobs.
  */
 export function startWorker(driver: Driver, options: WorkerOptions): Worker {

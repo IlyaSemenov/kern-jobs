@@ -1,14 +1,16 @@
-// Test helpers of the worker runtime: recorded events, a worker of a test schema with short timings, a driver that only reserves connections, and terminating the backends of a pool.
+// Test helpers of the worker runtime: recorded events, a worker of a test schema with short timings, a driver that only reserves connections, a driver that watches the peeks and the subscription of a worker, and terminating the backends of a pool or its listening connection.
 
 import {
   type Connection,
   type Driver,
+  type ListenHandlers,
   ListenNotSupportedError,
   queryOn,
   type StatementExecutor,
 } from "kern-orm/db"
 
-import type { TestSchema } from "../test-harness/database"
+import { toStatementLabel } from "../sql/statement"
+import { getStatementLabel, type TestSchema } from "../test-harness/database"
 
 import { schema } from "./db/db"
 import { reap } from "./db/lease"
@@ -126,6 +128,144 @@ export function createAcquireOnlyDriver(acquire: () => Promise<Connection>): Dri
       throw new ListenNotSupportedError("the driver only reserves connections")
     },
   }
+}
+
+/** Driver of a worker that a test watches, which `watchDriver` creates. */
+export interface WatchedDriver {
+  driver: Driver
+  /** Number of peeks of claim cycles that the pool was sent. */
+  peeks: number
+  /** Number of calls of `listen`, also of ones that threw. */
+  listens: number
+  /** Number of subscriptions that were closed. */
+  closes: number
+  /** Payloads of the notifications of the subscription, also of the dropped ones. */
+  payloads: string[]
+  /** While true, the subscription gets no notification. */
+  dropping: boolean
+  /** Handlers of the latest subscription, which a test calls as the driver would. */
+  handlers: ListenHandlers | undefined
+  /**
+   * Resolves once the worker listens and sleeps, so that the next claim cycle before its poll is one that the test starts, such as by a notification.
+   * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the answer to the peek of that cycle, which finds no job.
+   * Call it as the worker starts: it throws once the worker has been told that it listens.
+   */
+  idle(worker: Pick<Worker, "ready">): Promise<void>
+  /** Resolves once the subscription has received `count` notifications with the payload, one by default. */
+  received(payload: string, count?: number): Promise<void>
+  /** Resolves once the pool has answered more than `sent` peeks, also with an error, such as `peeks` read when the test woke the worker. */
+  peeked(sent: number): Promise<void>
+}
+
+/**
+ * Wraps the driver of a worker so that a test counts the peeks of its claim cycles, which a cycle sends first, and watches its subscription to notifications: its calls, its notifications, which the test can drop, and its close.
+ * `listen` replaces `listen` of the driver, such as by one that throws.
+ */
+export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {}): WatchedDriver {
+  const peekLabel = toStatementLabel("claim:peek")
+  let answered = 0
+  // `idle` keeps `onListening` of the driver from the worker.
+  let holding = false
+  // The driver reported that it listens while `idle` kept it from the worker.
+  let held = false
+  // The worker was told that it listens.
+  let told = false
+  const waiters = new Set<() => void>()
+  const update = () => {
+    for (const waiter of waiters) waiter()
+  }
+  /** Resolves once `check` holds, checking it at once and after each peek and each call of a handler. */
+  const until = (check: () => boolean) =>
+    new Promise<void>(resolve => {
+      const waiter = () => {
+        if (!check()) return
+        waiters.delete(waiter)
+        resolve()
+      }
+      waiters.add(waiter)
+      waiter()
+    })
+  const listen = o.listen ?? base.listen
+  const watched: WatchedDriver = {
+    driver: {
+      ...base,
+      async execute(statement) {
+        const isPeek = getStatementLabel(statement.text) === peekLabel
+        if (isPeek) watched.peeks++
+        try {
+          return await base.execute(statement)
+        } finally {
+          if (isPeek) {
+            answered++
+            update()
+          }
+        }
+      },
+      listen(channel, handlers) {
+        watched.listens++
+        watched.handlers = handlers
+        const subscription = listen(channel, {
+          ...handlers,
+          onNotification(payload) {
+            watched.payloads.push(payload)
+            if (!watched.dropping) handlers.onNotification(payload)
+            update()
+          },
+          onListening() {
+            if (holding) held = true
+            else {
+              told = true
+              handlers.onListening?.()
+            }
+            update()
+          },
+        })
+        const close = () => {
+          watched.closes++
+          subscription.close()
+        }
+        return { close, [Symbol.dispose]: close }
+      },
+    },
+    peeks: 0,
+    listens: 0,
+    closes: 0,
+    payloads: [],
+    dropping: false,
+    handlers: undefined,
+    async idle(worker) {
+      if (told) throw new Error("idle must be called before the worker is told that it listens")
+      holding = true
+      await worker.ready
+      await until(() => held)
+      holding = false
+      told = true
+      // A cycle may run, such as of a poll: then the wake starts one more after it, whose peek is sent after these.
+      const sent = watched.peeks
+      watched.handlers!.onListening?.()
+      await watched.peeked(sent)
+    },
+    received: (payload, count = 1) =>
+      until(() => watched.payloads.filter(received => received === payload).length >= count),
+    peeked: sent => until(() => answered > sent),
+  }
+  return watched
+}
+
+/**
+ * Terminates the backend of the listening connection of a pool with an `application_name`, and resolves once it has exited.
+ * It finds the backend by its latest statement, a `LISTEN`, since the listening connection of a driver runs no other.
+ */
+export async function terminateListener(
+  observer: StatementExecutor,
+  applicationName: string,
+): Promise<void> {
+  const terminated = await queryOn(observer)`
+    select count(*) filter (where pg_terminate_backend(pid, 5000))::int from pg_stat_activity
+    where application_name = ${applicationName} and query ~* '^listen ' and pid <> pg_backend_pid()`.get(
+    t.integer,
+  )
+  if (terminated !== 1) throw new Error(`terminated ${terminated} listening backends, not one`)
 }
 
 /** Terminates the backends of the connections with an `application_name`; returns how many it terminated. */

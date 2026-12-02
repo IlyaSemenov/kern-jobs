@@ -1,41 +1,30 @@
-// PostgreSQL restart and crash recovery under running worker processes and a reaper process, on a private temporary cluster.
+// PostgreSQL restart and crash recovery under running worker processes, a reaper process, and a listening worker, on a private temporary cluster.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import type { Driver } from "kern-orm/db"
 
+import { checkJobSchema, migrateJobs } from "../../migration/migrate"
+import { enqueue } from "../../sql/enqueue"
+import { startTemporaryCluster, type TemporaryCluster } from "../../test-harness/cluster"
 import { createTestSchema, sleep, type TestSchema } from "../../test-harness/database"
 import { claimPlain } from "../db/claim"
 import { schema, type WorkerDb } from "../db/db"
 import { reap } from "../db/lease"
 import * as t from "../db/types"
+import { recordEvents, startTestWorker, watchDriver } from "../test-harness"
 
 import type { WorkerConfig } from "./worker"
 
-// Binaries of the temporary cluster: PG_BIN, or the directory that pg_config reports.
-const BIN = process.env.PG_BIN ?? Bun.spawnSync(["pg_config", "--bindir"]).stdout.toString().trim()
-const PORT = 54329
-const dir = mkdtempSync(join(tmpdir(), "kern-jobs-restart-"))
-const data = join(dir, "data")
-const URL = `postgres://postgres@127.0.0.1:${PORT}/kern_jobs`
-
-const run = (cmd: string[]) => {
-  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" })
-  if (r.exitCode !== 0) throw new Error(`${cmd.join(" ")}: ${r.stderr.toString()}`)
-}
-const pgCtl = (...args: string[]) =>
-  run([`${BIN}/pg_ctl`, "-D", data, "-l", join(dir, "server.log"), "-w", ...args])
-
+let cluster: TemporaryCluster
 beforeAll(() => {
-  run([`${BIN}/initdb`, "-D", data, "-A", "trust", "-U", "postgres"])
-  pgCtl("-o", `-p ${PORT} -k ${dir} -c listen_addresses=127.0.0.1`, "start")
-  run([`${BIN}/createdb`, "-h", "127.0.0.1", "-p", String(PORT), "-U", "postgres", "kern_jobs"])
+  cluster = startTemporaryCluster(54329)
 })
 afterAll(() => {
-  pgCtl("-m", "immediate", "stop")
+  // The cluster is missing when it failed to start.
+  cluster?.stop()
 })
 
 interface Event {
@@ -80,14 +69,14 @@ const readEvents = (log: string): Event[] =>
 
 describe("reaper after a restart", () => {
   test("pg_ctl restart -m fast: the reaper reconnects and returns jobs that expire after the restart", async () => {
-    const testSchema: TestSchema = await createTestSchema(URL)
-    const log = join(dir, "reaper.jsonl")
+    const testSchema: TestSchema = await createTestSchema(cluster.url)
+    const log = join(cluster.dir, "reaper.jsonl")
     const cfg: WorkerConfig = {
       id: "reaper",
       role: "reaper",
       schemaName: testSchema.name,
-      mainUrl: URL,
-      heartbeatUrl: URL,
+      mainUrl: cluster.url,
+      heartbeatUrl: cluster.url,
       log,
       tasks: ["t"],
       slots: 0,
@@ -107,7 +96,7 @@ describe("reaper after a restart", () => {
       const deadline = Date.now() + 10_000
       while (!readEvents(log).some(e => e.ev === "ready") && Date.now() < deadline) await sleep(50)
       const restartedAt = Date.now()
-      pgCtl("-m", "fast", "restart")
+      cluster.restart("fast")
       // Jobs of a dead worker whose leases expire after the restart.
       await retrying(
         () =>
@@ -145,10 +134,55 @@ describe("reaper after a restart", () => {
   }, 30_000)
 })
 
+describe("listening worker after a restart", () => {
+  test("pg_ctl restart -m fast: the worker listens again, and a job that commits while it is idle starts long before its poll", async () => {
+    const testSchema: TestSchema = await createTestSchema(cluster.url)
+    await migrateJobs(testSchema.driver, { schemaName: testSchema.name, notifications: true })
+    const log = recordEvents()
+    const watched = watchDriver(testSchema.driver)
+    // The peeks sent when the subscription took effect again, read as the worker reports it, before its wake.
+    let sentAtRelisten: number | undefined
+    const worker = startTestWorker(testSchema, {
+      driver: watched.driver,
+      tasks: { t: { handler: () => {} } },
+      pollInterval: 30,
+      checkSchema: database => checkJobSchema(database, testSchema.name),
+      onEvent(event) {
+        if (event.type === "listening" && log.all("listening").length === 1) {
+          sentAtRelisten = watched.peeks
+        }
+        log.onEvent(event)
+      },
+    })
+    try {
+      await watched.idle(worker)
+      cluster.restart("fast")
+      await log.waitFor("listening", () => sentAtRelisten !== undefined, 20_000)
+      // The claim cycle of the wake of the new subscription has ended, so the next one is of the notification.
+      await watched.peeked(sentAtRelisten!)
+      // The connection of the test schema was lost with the restart.
+      const producer = await testSchema.connect()
+      const job = await enqueue(producer, testSchema.table, { task: "t" })
+      const committedAt = Date.now()
+      await log.waitFor("start", e => e.claim.id === job.id, 5000)
+      console.log(
+        `listening after restart -m fast: job started ${Date.now() - committedAt} ms after its commit; events: ${log.events
+          .map(e => e.type)
+          .filter(type => /^(listen|claim-error|heartbeat-(error|recovered)|start$)/.test(type))
+          .join(", ")}`,
+      )
+      expect(watched.payloads).toContain(testSchema.name)
+    } finally {
+      await worker.stop({ abortAfter: 0 })
+      await testSchema.dispose()
+    }
+  }, 60_000)
+})
+
 describe("PostgreSQL restart under load", () => {
   for (const mode of ["fast", "immediate"] as const) {
     test(`pg_ctl restart -m ${mode}: every job completes, workers recover`, async () => {
-      const testSchema: TestSchema = await createTestSchema(URL)
+      const testSchema: TestSchema = await createTestSchema(cluster.url)
       await testSchema.conn.query`
         insert into ${schema.job} (task, queue, key, payload, run_at, window_started_at, created_at, max_attempts)
         select 't', case when i % 3 = 0 then 'q' || (i % 5) end, case when i % 3 = 1 then 'k' || i end,
@@ -159,14 +193,14 @@ describe("PostgreSQL restart under load", () => {
       )
       const observer = testSchema.createDriver({ max: 2 })
 
-      const logs = ["a", "b", "c"].map(id => join(dir, `${mode}-${id}.jsonl`))
+      const logs = ["a", "b", "c"].map(id => join(cluster.dir, `${mode}-${id}.jsonl`))
       const procs = ["a", "b", "c"].map((id, i) => {
         const cfg: WorkerConfig = {
           id,
           role: "worker",
           schemaName: testSchema.name,
-          mainUrl: URL,
-          heartbeatUrl: URL,
+          mainUrl: cluster.url,
+          heartbeatUrl: cluster.url,
           log: logs[i]!,
           tasks: ["t"],
           slots: 2,
@@ -195,7 +229,7 @@ describe("PostgreSQL restart under load", () => {
 
       await sleep(800)
       const restartedAt = Date.now()
-      pgCtl("-m", mode, "restart")
+      cluster.restart(mode)
       const downMs = Date.now() - restartedAt
 
       const deadline = Date.now() + 60_000

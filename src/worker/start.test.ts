@@ -484,6 +484,41 @@ describe("a running worker", () => {
     }
   })
 
+  test("in a schema whose jobs notify, listens for them, reports an error of its subscription with the source listen, and keeps taking jobs", async () => {
+    await migrateJobs(testSchema.driver, { schemaName: testSchema.name, notifications: true })
+    const lost = new Error("the listening connection was lost")
+    const listening = Promise.withResolvers<void>()
+    const reports: [unknown, WorkerErrorInfo][] = []
+    const ran = Promise.withResolvers<void>()
+    const worker = startWorker(
+      {
+        ...testSchema.driver,
+        listen(channel, handlers) {
+          return testSchema.driver.listen(channel, {
+            ...handlers,
+            onListening() {
+              handlers.onListening?.()
+              // As the driver reports a failure that it observes, such as of a lost connection.
+              handlers.onError?.(lost)
+              listening.resolve()
+            },
+          })
+        },
+      },
+      {
+        manifest: defineManifest({ tasks: [purgeExpiredSessions.implement(() => ran.resolve())] }),
+        schemaName: testSchema.name,
+        pollInterval: 30,
+        onError: (error, info) => reports.push([error, info]),
+      },
+    )
+    workers.push(worker)
+    await listening.promise
+    expect(reports).toEqual([[lost, { source: "listen" }]])
+    await enqueue(testSchema.conn, testSchema.table, { task: "sessions.purgeExpired" })
+    await ran.promise
+  })
+
   test("on a pool of one connection, which its heartbeat keeps, never becomes ready and takes no jobs, and stops only at its timeout", async () => {
     await enqueue(testSchema.conn, testSchema.table, { task: "sessions.purgeExpired" })
     const reports: unknown[] = []

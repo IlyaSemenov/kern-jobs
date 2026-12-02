@@ -90,4 +90,49 @@ const worker = startWorker(postgresJsDriver(sql), { manifest, concurrency: 10 })
 To limit a group of tasks on its own, such as heavy renders, start another worker with a manifest of these tasks and its own `concurrency`.
 Each worker keeps one connection of its client, so give a client of several workers a connection for each of them and at least one more.
 
-A worker looks for due jobs every second while it has free slots; pass `pollInterval` in seconds to change it.
+## Start jobs as soon as they are enqueued
+
+A worker that has free slots sleeps a second between its checks for due jobs, so a new job can wait that second, and the time of the check, before an idle worker starts it.
+Pass `pollInterval` in seconds to change the sleep.
+
+To have idle workers look for a job as soon as its enqueue commits, turn on the notifications of the schema where you call `migrateJobs`:
+
+```ts [src/migrate.ts]
+await migrateJobs(postgresJsDriver(sql), { notifications: true })
+```
+
+PostgreSQL then sends a notification, by `NOTIFY`, when a transaction that adds a job commits, and each listening worker with a free slot looks for due jobs without waiting for its next poll.
+A notification is only a hint to look: the worker takes the jobs that are due then, and its poll finds the jobs that no notification announces in time.
+Enqueues send it through `createJobs` and the [SQL functions](../tasks/enqueue#enqueueing-from-sql) alike, from any service that writes to the schema.
+The workers need no option: each reads at its start whether the schema notifies, and listens if its [driver can](../database-clients#connections-of-a-worker).
+
+`migrateJobs` sets the notifications on every call, and a call without the option turns them off.
+So pass the same value in every call of `migrateJobs` for the schema: a script that calls `migrateJobs(driver)` turns off the notifications that your deploy turned on.
+Change the value in one deploy at a time: calls that run at once with different values leave either of them.
+
+To turn the notifications on or off, run `migrateJobs` with the new value as the database role that owns the table `job`, and then restart the workers, such as one at a time: each follows the setting from its start.
+Until it restarts, a worker that started with the notifications off keeps polling, and one that listens keeps its listening connection, which gets nothing once they are off.
+A call that changes the setting waits for the writes to the table `job` in progress, and then blocks the others until its transaction ends, as a migration does.
+
+### What the poll still finds
+
+Workers keep polling with the notifications on, and the poll starts the jobs that no notification announces in time:
+
+- A job that becomes due later, such as an enqueue with a [delay](../tasks/enqueue#delays) or a [retry](./retries) after its backoff: nothing wakes a worker at its run time.
+  A later check of a worker may take it: its poll, or an earlier one, such as when a slot frees or another notification arrives.
+- A job enqueued while the listening connection of a worker is lost: the worker reports the loss to [`onError`](../operations/monitoring#report-errors) with the source `listen`, its driver reconnects, and the worker looks for jobs as soon as it listens again.
+- The next job of a [queue](../tasks/queues) when the worker that finished the previous one does not take it, such as a worker that is stopping.
+
+So choose `pollInterval` by how long such jobs may wait, and do not rely on notifications to start a delayed job on time.
+
+### What notifications cost
+
+- Each driver whose workers listen keeps one more connection, beside the pool of its client, which its workers share: create one driver, such as `postgresJsDriver(sql)`, and pass it to every worker of the client.
+  Connect it to PostgreSQL directly or through a pooler in session mode, as the other [connections of a worker](../database-clients#connections-of-a-worker).
+- Connections that enqueue at once can commit more slowly, and an enqueue of many jobs can take longer.
+- A transaction whose enqueue sent a notification, as one that adds a job does, cannot be prepared for a two-phase commit, `PREPARE TRANSACTION`.
+- The role that enqueues needs `EXECUTE` on the function `pg_notify`.
+- Every listening worker of the schema gets the notifications of all its jobs, also of the jobs of tasks that it does not run.
+  After a notification that finds it no job, the notifications of the next 50 ms start at most one more check, at the end of those 50 ms; the poll looks for jobs whenever it is due.
+- Do not send notifications of your own on the channel `kern_jobs`.
+- Do not keep a connection that listens, to any channel, inside a long transaction: the notifications then pile up in PostgreSQL, and once they fill its queue, a transaction that sends one, such as one that adds a job, fails at its commit, with the writes of your application in it.
