@@ -2,7 +2,8 @@
 
 A worker runs the jobs of the tasks it implements: it claims them into free slots, runs their handlers under leases that its heartbeat keeps, settles them, and runs the reaper.
 
-Claiming, heartbeats, and the reaper run in rounds, each one at a time: the next round starts an interval after the previous one ends, so a slow round delays the next one instead of overlapping it.
+Claiming, heartbeats, and the reaper run in rounds, each one at a time: the next round starts an interval after the previous one ends, or sooner when the round asks for it, so a slow round delays the next one instead of overlapping it.
+A sleep is rounded up to a millisecond, since a timer may truncate its delay to whole milliseconds and end it early.
 
 `startWorker` of `worker/start.ts` checks the options of the application, fills their defaults, and starts the runtime of `worker/runtime.ts`, which trusts its options; tests run the runtime directly, with tasks, timings, and events that the application cannot give.
 
@@ -14,7 +15,7 @@ Claiming, heartbeats, and the reaper run in rounds, each one at a time: the next
 - `concurrency`: the [slots](#slots) of the worker, 1 by default, an integer from 1 to 2^31 − 1, the largest limit of a statement.
 - `id`: the name of the worker in the rows it claims and in the key of the lock that tells whether it runs, by default of its host, its process id, and a random suffix; [storable text](README.md#terms) that is not empty, which no other running worker of the [installation](README.md#terms) may have ([Leases](leases.md#jobs-of-an-ended-worker)).
 - `lease`: the lease in seconds of tasks without one, 60 by default, in the [range of a lease](producer.md#task-definitions).
-- `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, 1 by default; a [wake](#slots) starts a claim cycle sooner.
+- `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, 1 by default; the [next run time](#slots) and a wake start a claim cycle sooner.
 - `reaper`: `false`, or `interval`, 5 seconds by default, and `limit`, 100 jobs per batch by default, of the [reaper](#reaper).
 - `runHandler`: the wrapper of every handler of [Tasks](#tasks).
 - `onError`: the receiver of [errors](#errors).
@@ -91,7 +92,14 @@ The worker becomes ready once such a statement has returned and the heartbeat is
 - A worker has `concurrency` slots, and a job takes a slot from its claim until its settlement ends, not until its handler returns, so a slow settlement, such as a fail that waits for a producer, does not let the worker run more jobs than its slots.
 - A handler that ignores its abort keeps its slot until it returns.
 - While slots are free, the worker claims every poll interval, from the end of a round of the claim loop to the start of the next, and a wake starts a round sooner: a freed slot and a heartbeat that recovers at once, and, for a worker that [listens](notifications.md#subscription-of-a-worker), a subscription that takes effect at once and a notification of its installation by the [spacing](notifications.md#spacing).
-- Every source of a wake calls `wake` of the claim loop of `worker/loop.ts`, and none runs a cycle of its own; a round of a worker without a free slot or a healthy heartbeat sends no claim statement, whatever woke it.
+- A cycle that ends with free slots reads the [next run time](claiming.md#next-run-time) of the pending jobs within the poll interval, and the claim loop keeps a check at that time, counted from the answer of the read, until a round that starts at or after it runs a cycle, whose peek sees the jobs due by then.
+  A later read adds its check and drops none of the others, since it may no longer take their run times, such as the read of a notification of 50 jobs of other tasks due before them.
+  A run time has one check, at the earliest of its reads: the time of a check counts from the answer, so reads of one run time give times apart by how long their answers took, which would start a cycle for each.
+  A round with a cycle sleeps until the earliest check, at once when it has passed, or the poll interval without one; a round without a cycle, such as without a free slot, sleeps the poll interval and keeps the checks for the cycle of the next wake.
+  A read that fails is reported as an error of claiming and adds no check, and the cycle ends as one that did not fail.
+  A wake ends the sleep sooner, and the spacing of notifications does not delay its end, so a delayed job, a retry after its backoff, and a debounced job that a cycle has read wake the worker at their run times with the notifications on or off.
+  The poll interval bounds neither the delay from a run time nor from a commit to the start of a handler: both include the statements of the cycles and the wait for a connection of the pool and for the event loop, and the delay from a run time also the time that the transaction of an enqueue stays open after it.
+- Every source of a wake calls `wake` of the claim loop of `worker/loop.ts`, and none runs a cycle of its own, while the end of the sleep that a round returned or of the poll interval starts the next round without `wake`; a round of a worker without a free slot or a healthy heartbeat sends no claim statement, whatever woke it.
 
 ## Claiming
 

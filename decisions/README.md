@@ -40,6 +40,7 @@ Measurements come from one machine without network, so they compare designs rath
 - [Slots split between jobs with and without a queue](claiming/slot-split.md).
 - [Claiming by levels after a peek](claiming/priority-levels.md): a loose index scan finds the top priority of each class, and the cycle fills its slots one priority at a time, rather than claiming each class by priority.
 - [A queue is as urgent as its head](claiming/queue-urgency-of-head.md), rather than as its most urgent ready job.
+- [The next run time by a read of its own, bounded per priority](claiming/next-run-time-read.md): a cycle that ends with free slots reads the first run time of the worker among 50 of each priority within the poll interval, rather than the peek reading it, the next run time of any task, a wake at the 50th to read on, or an index with the task.
 
 ## Drivers
 

@@ -4,9 +4,9 @@ A default `pollInterval` above 1 second in an installation that has the [notific
 
 ## Preliminary decisions
 
-- The poll finds the jobs that notifications miss, so the default can grow only once those that an application meets in ordinary operation wake a worker by themselves:
-  - a job that is due later, by [the wakeup at its run time](wakeup-at-run-time.md);
-  - the next job of a queue whose active job ends, when the worker that ran it does not claim it, such as by a notification when a queue frees whose next job its worker does not claim: a notification at every complete of a queued job would wake every idle worker, mostly for a job that the completing worker claims itself.
+- The poll finds the jobs that notifications miss, so the default can grow only once those that an application meets in ordinary operation wake a worker by themselves; what is left is:
+  - the next job of a queue whose active job ends, when the worker that ran it does not claim it, such as by a notification when a queue frees whose next job its worker does not claim: a notification at every complete of a queued job would wake every idle worker, mostly for a job that the completing worker claims itself;
+  - a job due later behind 50 run times of other tasks of its priority and class, by [an index of the task](next-run-time-by-task-index.md).
 - An installation that has the notifications off keeps the default of 1 second.
 
 ## Open questions

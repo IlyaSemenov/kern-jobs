@@ -68,7 +68,7 @@ Module paths are relative to `src/`.
 - [Producer](producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.
 - [Schedules](schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors in the table `schedule`, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
 - [Administration](administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`.
-- [Claiming](claiming.md): claiming jobs with and without queues, priorities, and the claim cycle; `worker/db/claim.ts`.
+- [Claiming](claiming.md): claiming jobs with and without queues, priorities, the claim cycle, and the read of the next run time; `worker/db/claim.ts`.
 - [Settlement](settlement.md): complete, fail, and connection loss in a transaction; `worker/db/settlement.ts`.
 - [Failure jobs](failure-jobs.md): the failure task that `implement` makes of `onFailure`, the stamp of each claim, and the failure job that a terminal failure inserts with its `JobFailure`; `worker/db/failure.ts`, `task/failure.ts`, `createFailureImplementation` and `resolveFailure` of `task/task.ts`, and `toManifestTasks` of `task/manifest.ts`.
 - [Leases](leases.md): heartbeat, the reaper, and fencing; `worker/db/lease.ts`.

@@ -159,7 +159,7 @@ describe("listening worker after a restart", () => {
       cluster.restart("fast")
       await log.waitFor("listening", () => sentAtRelisten !== undefined, 20_000)
       // The claim cycle of the wake of the new subscription has ended, so the next one is of the notification.
-      await watched.peeked(sentAtRelisten!)
+      await watched.cycleEnded(sentAtRelisten!)
       // The connection of the test schema was lost with the restart.
       const producer = await testSchema.connect()
       const job = await enqueue(producer, testSchema.table, { task: "t" })

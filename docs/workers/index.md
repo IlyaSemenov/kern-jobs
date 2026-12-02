@@ -92,8 +92,9 @@ Each worker keeps one connection of its client, so give a client of several work
 
 ## Start jobs as soon as they are enqueued
 
-A worker that has free slots sleeps a second between its checks for due jobs, so a new job can wait that second, and the time of the check, before an idle worker starts it.
-Pass `pollInterval` in seconds to change the sleep.
+An idle worker checks for new jobs every second, so a new job can wait up to a second before it starts.
+Pass `pollInterval` in seconds to change this wait.
+A job [delayed](../tasks/enqueue#delays) by more than this wait, or a [retry](./retries), starts at its run time, unless many jobs of other tasks are due before it.
 
 To have idle workers look for a job as soon as its enqueue commits, turn on the notifications of the schema where you call `migrateJobs`:
 
@@ -116,14 +117,13 @@ A call that changes the setting waits for the writes to the table `job` in progr
 
 ### What the poll still finds
 
-Workers keep polling with the notifications on, and the poll starts the jobs that no notification announces in time:
+Workers keep polling with the notifications on, since these jobs may still wait for the poll:
 
-- A job that becomes due later, such as an enqueue with a [delay](../tasks/enqueue#delays) or a [retry](./retries) after its backoff: nothing wakes a worker at its run time.
-  A later check of a worker may take it: its poll, or an earlier one, such as when a slot frees or another notification arrives.
 - A job enqueued while the listening connection of a worker is lost: the worker reports the loss to [`onError`](../operations/monitoring#report-errors) with the source `listen`, its driver reconnects, and the worker looks for jobs as soon as it listens again.
 - The next job of a [queue](../tasks/queues) when the worker that finished the previous one does not take it, such as a worker that is stopping.
+- A delayed job or a retry when many jobs of other tasks are due before it or at the same time.
 
-So choose `pollInterval` by how long such jobs may wait, and do not rely on notifications to start a delayed job on time.
+So choose `pollInterval` by how long such jobs may wait.
 
 ### What notifications cost
 

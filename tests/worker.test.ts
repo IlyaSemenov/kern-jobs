@@ -53,7 +53,8 @@ const drivers: [string, (role?: string) => Driver][] = [
  * Wraps the driver of a worker so that a test counts the peeks that start its claim cycles, and waits until the worker listens for notifications and sleeps.
  */
 function watchWorkerDriver(driver: Driver) {
-  let answered = 0
+  // The peeks sent before the latest read of the next run time that the pool answered.
+  let peeksBeforeRead = 0
   // `idle` keeps `onListening` of the driver from the worker.
   let holding = false
   const held = Promise.withResolvers<void>()
@@ -65,7 +66,7 @@ function watchWorkerDriver(driver: Driver) {
     peeks: 0,
     /**
      * Resolves once the worker listens and sleeps, so that the next claim cycle before its poll is one that a notification starts.
-     * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the answer to the peek of that cycle, which finds no job.
+     * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the end of that cycle, whose peek finds no job, by its read of the next run time.
      * Call it as the worker starts, before its driver listens.
      */
     async idle(worker: Pick<Worker, "ready">): Promise<void> {
@@ -74,25 +75,25 @@ function watchWorkerDriver(driver: Driver) {
       await held.promise
       holding = false
       const sent = watched.peeks
-      const peeked = Promise.withResolvers<void>()
+      const ended = Promise.withResolvers<void>()
       answer = () => {
-        if (answered > sent) peeked.resolve()
+        if (peeksBeforeRead > sent) ended.resolve()
       }
       tell!()
-      await peeked.promise
+      await ended.promise
     },
     driver: {
       ...driver,
       async execute(statement) {
         const isPeek = statement.text.startsWith("/* kern-jobs:claim:peek */")
+        const isNextDue = statement.text.startsWith("/* kern-jobs:claim:next-due */")
         if (isPeek) watched.peeks++
+        const peeks = watched.peeks
         try {
           return await driver.execute(statement)
         } finally {
-          if (isPeek) {
-            answered++
-            answer?.()
-          }
+          if (isNextDue) peeksBeforeRead = peeks
+          answer?.()
         }
       },
       listen(channel, handlers) {

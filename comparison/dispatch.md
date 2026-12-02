@@ -10,8 +10,8 @@ In an installation that turned its notifications on by `migrateJobs`, triggers o
 
 ## A job that becomes due later
 
-A delayed job, a retry after its backoff, and a debounced job may start at any claim cycle of a worker with a free slot after their run time, such as of its poll, a freed slot, or a notification: nothing wakes a worker at a run time.
+A worker with a free slot wakes at the run time of a delayed job, a retry in its backoff, or a debounced job that its last claim cycle read, among the first 50 run times of its priority and of its class, with or without a queue, within its poll interval.
 
-- Graphile Worker, same: polling finds the jobs that become due later ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/faq.md?plain=1#L22-L33)).
-- pg-boss, same: polling finds the delayed jobs ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/workers.md?plain=1#L313)).
-- BullMQ, has: an idle worker reads when the next delayed job is due and wakes when a notification arrives, when that job is due, or after `drainDelay`, 5 seconds by default, whichever comes first ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/postgres-queue-backend.ts#L2186-L2287)).
+- Graphile Worker, lacks: polling finds the jobs that become due later ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/faq.md?plain=1#L22-L33)).
+- pg-boss, lacks: polling finds the delayed jobs ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/workers.md?plain=1#L313)).
+- BullMQ, same: an idle worker reads when the next delayed job is due and wakes when a notification arrives, when that job is due, or after `drainDelay`, 5 seconds by default, whichever comes first ([source](https://github.com/taskforcesh/bullmq/blob/v6.7.5/src/postgres/postgres-queue-backend.ts#L2186-L2287)).

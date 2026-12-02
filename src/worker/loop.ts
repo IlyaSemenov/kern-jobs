@@ -58,7 +58,8 @@ export function startLoop(round: () => Promise<number | void>, o: LoopOptions): 
       // A wake during the round starts the next one without a pause.
       if (stopped || woken) continue
       await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, (delay ?? o.interval) * 1000)
+        // Rounded up, since a timer may truncate its delay to whole milliseconds and fire early.
+        const timer = setTimeout(resolve, Math.ceil((delay ?? o.interval) * 1000))
         interrupt = () => {
           clearTimeout(timer)
           resolve()

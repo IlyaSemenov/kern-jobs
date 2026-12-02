@@ -147,23 +147,28 @@ export interface WatchedDriver {
   handlers: ListenHandlers | undefined
   /**
    * Resolves once the worker listens and sleeps, so that the next claim cycle before its poll is one that the test starts, such as by a notification.
-   * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the answer to the peek of that cycle, which finds no job.
+   * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the end of that cycle, whose peek finds no job, by its read of the next run time.
    * Call it as the worker starts: it throws once the worker has been told that it listens.
    */
   idle(worker: Pick<Worker, "ready">): Promise<void>
   /** Resolves once the subscription has received `count` notifications with the payload, one by default. */
   received(payload: string, count?: number): Promise<void>
-  /** Resolves once the pool has answered more than `sent` peeks, also with an error, such as `peeks` read when the test woke the worker. */
-  peeked(sent: number): Promise<void>
+  /**
+   * Resolves once the pool has answered a read of the next run time, also with an error, that the worker sent after more than `sent` peeks.
+   * A test passes `peeks` read before it woke the worker, so that the read ends a cycle that began after the wake.
+   */
+  cycleEnded(sent: number): Promise<void>
 }
 
 /**
- * Wraps the driver of a worker so that a test counts the peeks of its claim cycles, which a cycle sends first, and watches its subscription to notifications: its calls, its notifications, which the test can drop, and its close.
+ * Wraps the driver of a worker so that a test counts the peeks of its claim cycles, which a cycle sends first, and its reads of the next run time, and watches its subscription to notifications: its calls, its notifications, which the test can drop, and its close.
  * `listen` replaces `listen` of the driver, such as by one that throws.
  */
 export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {}): WatchedDriver {
   const peekLabel = toStatementLabel("claim:peek")
-  let answered = 0
+  const nextDueLabel = toStatementLabel("claim:next-due")
+  // The peeks sent before the latest read of the next run time that the pool answered.
+  let peeksBeforeRead = 0
   // `idle` keeps `onListening` of the driver from the worker.
   let holding = false
   // The driver reported that it listens while `idle` kept it from the worker.
@@ -174,7 +179,7 @@ export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {})
   const update = () => {
     for (const waiter of waiters) waiter()
   }
-  /** Resolves once `check` holds, checking it at once and after each peek and each call of a handler. */
+  /** Resolves once `check` holds, checking it at once and after each statement and each call of a handler. */
   const until = (check: () => boolean) =>
     new Promise<void>(resolve => {
       const waiter = () => {
@@ -190,15 +195,14 @@ export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {})
     driver: {
       ...base,
       async execute(statement) {
-        const isPeek = getStatementLabel(statement.text) === peekLabel
-        if (isPeek) watched.peeks++
+        const label = getStatementLabel(statement.text)
+        if (label === peekLabel) watched.peeks++
+        const peeks = watched.peeks
         try {
           return await base.execute(statement)
         } finally {
-          if (isPeek) {
-            answered++
-            update()
-          }
+          if (label === nextDueLabel) peeksBeforeRead = peeks
+          update()
         }
       },
       listen(channel, handlers) {
@@ -243,11 +247,11 @@ export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {})
       // A cycle may run, such as of a poll: then the wake starts one more after it, whose peek is sent after these.
       const sent = watched.peeks
       watched.handlers!.onListening?.()
-      await watched.peeked(sent)
+      await watched.cycleEnded(sent)
     },
     received: (payload, count = 1) =>
       until(() => watched.payloads.filter(received => received === payload).length >= count),
-    peeked: sent => until(() => answered > sent),
+    cycleEnded: sent => until(() => peeksBeforeRead > sent),
   }
   return watched
 }

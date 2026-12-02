@@ -71,7 +71,8 @@ export interface WorkerOptions {
   lease?: number | undefined
   /**
    * Seconds between the checks for jobs to run while the worker has free slots; 1 by default.
-   * In a schema whose notifications `migrateJobs` turned on, a job that commits can wake an idle worker before its next poll, and the poll finds the jobs that no notification announces in time, such as those that become due later.
+   * A job delayed by more than this interval, or a retry, starts at its run time, unless many jobs of other tasks are due before it.
+   * In a schema whose notifications `migrateJobs` turned on, a job that commits can wake an idle worker before its next poll, and the poll finds the jobs that no notification announces in time.
    */
   pollInterval?: number | undefined
   /**

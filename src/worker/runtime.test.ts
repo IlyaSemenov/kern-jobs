@@ -18,7 +18,7 @@ import pg from "pg"
 
 import { checkJobSchema, migrateJobs } from "../migration/migrate"
 import { defineSchedule, toWorkerSchedule } from "../schedule/schedule"
-import { enqueue, enqueueItems } from "../sql/enqueue"
+import { enqueue, enqueueItems, enqueueMany } from "../sql/enqueue"
 import { toStatementLabel } from "../sql/statement"
 import { BatchItemsError, RetryError, TerminalError } from "../task/errors"
 import { defineTask } from "../task/task"
@@ -36,7 +36,8 @@ import {
   waitForPause,
 } from "../test-harness/database"
 
-import { claimPlain } from "./db/claim"
+import { claimPlain, claimQueued } from "./db/claim"
+import { schema } from "./db/db"
 import * as t from "./db/types"
 import { type Proxy, proxyTo } from "./faults/proxy"
 import { HandlerAbort } from "./heartbeat"
@@ -44,6 +45,7 @@ import { notificationChannel } from "./notifications"
 import type { RuntimeOptions, WorkerTask } from "./runtime"
 import {
   createAcquireOnlyDriver,
+  type EventLog,
   reapNow,
   recordEvents,
   startTestWorker,
@@ -67,6 +69,20 @@ afterEach(async () => {
 })
 
 const far = () => new Date(Date.now() + 3600_000)
+
+/** Seconds after its run time within which a job that a worker has seen must be claimed, far below the poll interval of the tests of the next run time. */
+const dueWindow = 1
+
+/** Enqueues a job of task `t` due `delay` seconds after its statement. */
+const enqueueDue = (delay: number) =>
+  enqueue(testSchema.conn, testSchema.table, { task: "t", delay })
+
+/** Waits for the start of job `id`, due within the 10 seconds of `waitFor`, far below the poll interval of the workers of these tests, and checks by its claim lag, which the database measures, that it was claimed within `dueWindow` after its run time. */
+async function expectStartAtRunTime(log: EventLog, due: { id: string }): Promise<void> {
+  const { claim } = await log.waitFor("start", e => e.claim.id === due.id)
+  expect(claim.lag).toBeGreaterThanOrEqual(0)
+  expect(claim.lag).toBeLessThan(dueWindow)
+}
 const { lease, heartbeatInterval: interval } = testTimings
 
 /** Openers of the gates of every test, which the teardown opens so that the workers can stop. */
@@ -525,6 +541,102 @@ describe("slots", () => {
   }, 20_000)
 })
 
+describe("the next run time", () => {
+  // A poll interval far beyond the waits of these tests tells a wake at the run time from the poll.
+  const pollInterval = 30
+
+  test("a job due later that exists when the worker starts begins at its run time", async () => {
+    const due = await enqueueDue(1)
+    const log = recordEvents()
+    const worker = startTestWorker(testSchema, {
+      pollInterval,
+      tasks: { t: { handler: () => {} } },
+      onEvent: log.onEvent,
+    })
+    await worker.ready
+    // The first cycle found the job deferred.
+    expect(log.all("start")).toEqual([])
+    await expectStartAtRunTime(log, due)
+  })
+
+  test("a retry begins at the end of its backoff", async () => {
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    const log = recordEvents()
+    let attempts = 0
+    const backoff = 0.5
+    startTestWorker(testSchema, {
+      pollInterval,
+      tasks: {
+        t: {
+          handler: () => {
+            if (++attempts === 1) throw new Error("boom")
+          },
+          backoff: () => backoff,
+        },
+      },
+      onEvent: log.onEvent,
+    })
+    expect((await log.waitFor("settled", e => e.claim.id === job.id)).outcome).toBe("retry")
+    const retried = await log.waitFor("start", e => e.claim.job.attempts === 2)
+    expect(retried.claim.lag).toBeGreaterThanOrEqual(0)
+    expect(retried.claim.lag).toBeLessThan(dueWindow)
+  })
+
+  test.each([
+    "without a job",
+    "with a due job behind the active job of its queue",
+    "beside 60 jobs of another task due within a second",
+  ])("a worker %s sends no peek after its first cycle until the poll interval", async name => {
+    if (name === "with a due job behind the active job of its queue") {
+      await enqueue(testSchema.conn, testSchema.table, { task: "t", queue: "q" })
+      await enqueue(testSchema.conn, testSchema.table, { task: "t", queue: "q" })
+      const active = await claimQueued(testSchema.conn.query, {
+        level: 0,
+        worker: "other",
+        tasks: ["t"],
+      })
+      expect(active.kind).toBe("job")
+    } else if (name !== "without a job") {
+      // The first 50 run times of the priority are of another task, so none wakes the worker; the first comes after the first cycle, which then reads them all.
+      await enqueueMany(testSchema.conn, testSchema.table, {
+        task: "u",
+        jobs: Array.from({ length: 60 }, (_, i) => ({ delay: dueWindow + i * 0.01 })),
+      })
+    }
+    const watched = watchDriver(testSchema.driver)
+    const worker = startTestWorker(testSchema, {
+      pollInterval,
+      driver: watched.driver,
+      tasks: { t: { handler: () => {} } },
+    })
+    await worker.ready
+    const peeks = watched.peeks
+    await sleep(dueWindow * 2000)
+    expect(watched.peeks).toBe(peeks)
+  })
+
+  test("a read of the next run time that fails is reported, and the worker becomes ready and polls", async () => {
+    const failure = new Error("the read failed")
+    const log = recordEvents()
+    const worker = startTestWorker(testSchema, {
+      pollInterval: 0.05,
+      driver: {
+        ...testSchema.driver,
+        execute: statement =>
+          statement.text.startsWith(`/* ${toStatementLabel("claim:next-due")} */`)
+            ? Promise.reject(failure)
+            : testSchema.driver.execute(statement),
+      },
+      tasks: { t: { handler: () => {} } },
+      onEvent: log.onEvent,
+    })
+    await worker.ready
+    expect((await log.waitFor("claim-error")).error).toBe(failure)
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    await log.waitFor("start", e => e.claim.id === job.id)
+  })
+})
+
 describe("notifications", () => {
   /** Time in milliseconds within which a notification starts a job, far below the poll interval of the workers of these tests. */
   const window = 5000
@@ -622,6 +734,117 @@ describe("notifications", () => {
     await sleep(spacing * 1000 + 300)
     expect(early[1]).toBeLessThan(spacing * 1000)
     expect([early[0], watched.peeks]).toEqual([peeks + 1, peeks + 2])
+  })
+
+  test("a job due later starts at its run time without another notification", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    const due = await enqueueDue(2)
+    await watched.received(testSchema.name)
+    await expectStartAtRunTime(log, due)
+    expect(watched.payloads).toEqual([testSchema.name])
+  })
+
+  test("a notification whose cycle no longer reads the run time that the worker sleeps until, behind 50 earlier jobs of another task, does not postpone it", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    const sent = watched.peeks
+    const due = await enqueueDue(2)
+    await watched.cycleEnded(sent)
+    const notified = watched.peeks
+    await enqueueMany(testSchema.conn, testSchema.table, {
+      task: "u",
+      jobs: Array.from({ length: 50 }, () => ({ delay: 1 })),
+    })
+    // The cycle of the notification reads only the 50 run times of the other task.
+    await watched.cycleEnded(notified)
+    await expectStartAtRunTime(log, due)
+  })
+
+  test("of two read run times, the later one starts on time after the earlier one, also when a notification of 50 jobs of another task due between them hides it from the next reads", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    let sent = watched.peeks
+    const later = await enqueueDue(3)
+    await watched.cycleEnded(sent)
+    sent = watched.peeks
+    const earlier = await enqueueDue(1)
+    await watched.cycleEnded(sent)
+    sent = watched.peeks
+    await enqueueMany(testSchema.conn, testSchema.table, {
+      task: "u",
+      jobs: Array.from({ length: 50 }, () => ({ delay: 1.5 })),
+    })
+    await watched.cycleEnded(sent)
+    await expectStartAtRunTime(log, earlier)
+    await expectStartAtRunTime(log, later)
+  })
+
+  test("a job due earlier that commits while the worker sleeps until a later run time starts at its own run time", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    const sent = watched.peeks
+    const later = await enqueueDue(3)
+    // The worker has read the later run time and sleeps until it.
+    await watched.cycleEnded(sent)
+    const earlier = await enqueueDue(1)
+    await expectStartAtRunTime(log, earlier)
+    await expectStartAtRunTime(log, later)
+  })
+
+  test("a job moved to a later run time does not start early, and the deletion of the earliest job leaves the next one on time", async () => {
+    const { log, watched } = await startNotifiedWorker()
+    const sent = watched.peeks
+    // One statement, so one notification starts one cycle.
+    const [, deleted, next] = await enqueueMany(testSchema.conn, testSchema.table, {
+      task: "t",
+      jobs: [{ key: "moved", delay: 1 }, { delay: 1.5 }, { delay: 2 }],
+    })
+    // The worker has read the earliest run time and sleeps until it; neither change below notifies.
+    await watched.cycleEnded(sent)
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", key: "moved", runAt: far() })
+    await testSchema.conn.query`delete from ${schema.job} where id = ${deleted!.id}`
+    await expectStartAtRunTime(log, next!)
+    expect(log.all("start").map(e => e.claim.id)).toEqual([next!.id])
+    expect(watched.payloads).toEqual([testSchema.name])
+  })
+
+  test("reads of one run time whose answers take different times start one check at it", async () => {
+    let answerDelay = 0
+    const { watched } = await startNotifiedWorker({
+      driver: {
+        ...testSchema.driver,
+        async execute(statement) {
+          const result = await testSchema.driver.execute(statement)
+          if (statement.text.startsWith(`/* ${toStatementLabel("claim:next-due")} */`))
+            await sleep(answerDelay)
+          return result
+        },
+      },
+    })
+    let sent = watched.peeks
+    const due = await enqueueDue(2)
+    await watched.cycleEnded(sent)
+    // Each notification starts a cycle that reads the run time again, with an answer that comes later than the one before.
+    for (const delay of [150, 300]) {
+      answerDelay = delay
+      sent = watched.peeks
+      await notify(testSchema.name)
+      await watched.cycleEnded(sent)
+    }
+    answerDelay = 0
+    await testSchema.conn.query`delete from ${schema.job} where id = ${due.id}`
+    const before = watched.peeks
+    await sleep(2000 + dueWindow * 1000)
+    expect(watched.peeks - before).toBe(1)
+  })
+
+  test("the spacing of notifications does not delay a run time", async () => {
+    const { log, watched } = await startNotifiedWorker({ notificationSpacing: 5 })
+    const sent = watched.peeks
+    // Its notification starts a cycle that claims nothing, which starts a spacing longer than its delay.
+    const due = await enqueueDue(1)
+    await watched.cycleEnded(sent)
+    // A notification within the spacing sets a wake for its end.
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", runAt: far() })
+    await watched.received(testSchema.name, 2)
+    await expectStartAtRunTime(log, due)
   })
 
   test("a job whose notification is lost starts at the next poll", async () => {

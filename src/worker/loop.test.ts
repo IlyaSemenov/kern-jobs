@@ -70,6 +70,31 @@ test("a wake during the pause starts the next round", async () => {
   expect(rounds).toBe(2)
 })
 
+test("a sleep that a round returns is rounded up to a whole millisecond", async () => {
+  const delays: (number | undefined)[] = []
+  const setTimer = globalThis.setTimeout
+  const second = Promise.withResolvers<void>()
+  let rounds = 0
+  globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+    delays.push(delay)
+    return setTimer(handler, 0)
+  }) as typeof setTimeout
+  try {
+    const loop = startLoop(
+      async () => {
+        if (++rounds === 2) second.resolve()
+        return 1.0005
+      },
+      { interval: 3600, onError: () => {} },
+    )
+    await second.promise
+    await loop.stop()
+  } finally {
+    globalThis.setTimeout = setTimer
+  }
+  expect(delays[0]).toBe(1001)
+})
+
 test("a round that throws is reported, and the loop goes on", async () => {
   const errors: unknown[] = []
   let rounds = 0

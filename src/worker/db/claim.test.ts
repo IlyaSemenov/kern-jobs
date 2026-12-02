@@ -1,4 +1,4 @@
-// Claiming: the tasks of the worker, the queue mutex by (scope, queue), start order, skipping a busy head, a stale snapshot under a pause point, a stress test that checks the actual overlap of handlers, fairness of the claim cycle under a continuous inflow, claims committed before a later statement of their cycle fails, and the advisory locks of claimQueued under different plans.
+// Claiming: the tasks of the worker, the queue mutex by (scope, queue), start order, skipping a busy head, a stale snapshot under a pause point, the next run time that a cycle reports when it ends with free slots, a stress test that checks the actual overlap of handlers, fairness of the claim cycle under a continuous inflow, claims committed before a later statement of their cycle fails, and the advisory locks of claimQueued under different plans.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
@@ -8,7 +8,9 @@ import { waitForLock } from "kern-orm/testing"
 import { enqueue, enqueueMany, type EnqueueParams } from "../../sql/enqueue"
 import { toStatementLabel } from "../../sql/statement"
 import {
+  type Conn,
   createTestSchema,
+  getStatementLabel,
   isPending,
   jobs,
   only,
@@ -30,6 +32,7 @@ import {
   type ClaimState,
   createClaimState,
   peekLevels,
+  peekNextDue,
 } from "./claim"
 import type { WorkerDb } from "./db"
 import { schema } from "./db"
@@ -46,13 +49,21 @@ afterEach(async () => {
 
 const W = (worker: string) => ({ worker, tasks: ["t"] })
 
-test("the peek, plain claims, and queued claims have distinct statement labels", async () => {
+test("the peek, the read of the next run time, plain claims, and queued claims have distinct statement labels", async () => {
   const { target, labels } = recordLabels(testSchema.conn)
   await peekLevels(testSchema.db.$queryOn(target), { ...W("a"), now: T(0) })
+  await peekNextDue(testSchema.db.$queryOn(target), {
+    ...W("a"),
+    now: T(0),
+    dueAfter: T(0),
+    within: 1,
+  })
   await claimPlain(testSchema.db.$queryOn(target), { level: 0, ...W("a"), limit: 1, now: T(0) })
   await claimQueued(testSchema.db.$queryOn(target), { level: 0, ...W("a"), now: T(0) })
   expect(labels).toEqual(
-    (["claim:peek", "claim:plain", "claim:queued"] as const).map(toStatementLabel),
+    (["claim:peek", "claim:next-due", "claim:plain", "claim:queued"] as const).map(
+      toStatementLabel,
+    ),
   )
 })
 
@@ -540,6 +551,7 @@ describe("priorities", () => {
     expect(await peekLevels(testSchema.conn.query, { ...W("w"), now: T(1) })).toEqual({
       plain: 0,
       queued: 2,
+      now: T(1),
     })
     const state = createClaimState()
     expect(idsOf(await cycle(1, state))).toEqual([queued.id])
@@ -632,6 +644,186 @@ describe("priorities", () => {
     const state = createClaimState()
     expect(await claimCycle(testSchema.db.$queryOn(target), options, undefined, state)).toEqual([])
     expect(idsOf(await cycle(2, state)).sort()).toEqual([plain.id, queued.id].sort())
+  })
+})
+
+describe("the next run time", () => {
+  /** Enqueues a job of task `t` due at `runAt` seconds, at T(0), with the parameters `o`. */
+  const add = (runAt: number, o: Partial<EnqueueParams> = {}) =>
+    enqueue(testSchema.conn, testSchema.table, { task: "t", runAt: T(runAt), now: T(0), ...o })
+
+  /** Returns the next run time of worker `w` at T(1) after T(1) within 1000 seconds, or by the options. */
+  const nextDue = (o: { dueAfter?: Date; now?: Date; within?: number } = {}) =>
+    peekNextDue(testSchema.conn.query, { ...W("w"), now: T(1), dueAfter: T(1), within: 1000, ...o })
+
+  /** Returns the delay of the next run time that `nextDue` reads, or `null`. */
+  const nextDueDelay = async (o: Parameters<typeof nextDue>[0] = {}) =>
+    (await nextDue(o))?.delay ?? null
+
+  test("a peek returns its time", async () => {
+    expect((await peekLevels(testSchema.conn.query, { ...W("w"), now: T(1) })).now).toEqual(T(1))
+    // The bounds are times of the database in milliseconds, truncated as the peek truncates its own.
+    const dbTime = () =>
+      testSchema.conn.query`select floor(extract(epoch from clock_timestamp()) * 1000)::float8`.get(
+        t.doublePrecision,
+      )
+    const before = await dbTime()
+    const { now } = await peekLevels(testSchema.conn.query, W("w"))
+    const after = await dbTime()
+    expect(now.getTime()).toBeGreaterThanOrEqual(before)
+    expect(now.getTime()).toBeLessThanOrEqual(after)
+  })
+
+  test("it is the delay of the earliest job of the tasks of the worker across priorities and classes", async () => {
+    await add(30, { priority: 3 })
+    await add(20, { priority: 2, queue: "q" })
+    await add(12, { priority: -3 })
+    await add(9.5, { priority: -5, queue: "r" })
+    await add(14, { priority: 1, queue: "q" })
+    await add(5, { task: "u" })
+    expect(await nextDueDelay()).toBe(8.5)
+  })
+
+  test("it gives the run time in microseconds, equal in every read of it", async () => {
+    await add(9)
+    await testSchema.conn
+      .query`update ${schema.job} set run_at = run_at + interval '123 microseconds'`
+    const runAt = T(9).getTime() * 1000 + 123
+    expect(await nextDue()).toEqual({ runAt, delay: 8.000123 })
+    expect(await nextDue({ now: T(2) })).toEqual({ runAt, delay: 7.000123 })
+  })
+
+  test("it skips a job of another task before it among the first 50 of its priority, and of two jobs of the worker among them takes the earlier", async () => {
+    await add(5, { task: "u" })
+    await add(9)
+    await add(8)
+    expect(await nextDueDelay()).toBe(7)
+  })
+
+  test("it reads the first 50 run times of a priority: a job of the worker among them gives its delay, and one behind 50 jobs of other tasks none", async () => {
+    const others = (count: number, o: Partial<EnqueueParams> = {}) =>
+      enqueueMany(testSchema.conn, testSchema.table, {
+        task: "u",
+        jobs: Array.from({ length: count }, (_, i) => ({ runAt: T(10 + i), ...o })),
+        now: T(0),
+      })
+    for (const queue of [null, "q"]) {
+      await testSchema.conn.query`delete from ${schema.job}`
+      await others(49, { queue })
+      expect([queue, await nextDueDelay()]).toEqual([queue, null])
+      // The job of the worker is the 50th.
+      await add(100, { queue })
+      expect([queue, await nextDueDelay()]).toEqual([queue, 99])
+      await others(1, { runAt: T(60), queue })
+      // The 50th is a job of another task at T(60), before the job of the worker.
+      expect([queue, await nextDueDelay()]).toEqual([queue, null])
+      expect([queue, await nextDueDelay({ dueAfter: T(60), now: T(60) })]).toEqual([queue, 40])
+    }
+  })
+
+  test("it is null without a pending job after dueAfter, and not positive for a job between dueAfter and the time of the statement", async () => {
+    expect(await nextDueDelay()).toBe(null)
+    await add(0.5)
+    expect(await nextDueDelay()).toBe(null)
+    await add(2, { queue: "q" })
+    expect(await nextDueDelay({ now: T(3) })).toBe(-1)
+    expect(await nextDueDelay({ dueAfter: T(2), now: T(3) })).toBe(null)
+  })
+
+  test("it is the delay from the end of the read, so a read that waits does not add its wait to the delay", async () => {
+    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t", delay: 5 })
+    const reader = await testSchema.connect({ pauses: ["claim_next_due"] })
+    const resume = await pauseAt(testSchema.conn, "claim_next_due")
+    const read = peekNextDue(reader.query, { ...W("w"), dueAfter: new Date(0), within: 1000 })
+    await waitForLock(testSchema.conn, reader.pid)
+    const remaining = await testSchema.conn.query`
+      select extract(epoch from run_at - clock_timestamp())::float8 from ${schema.job} where id = ${job.id}`.get(
+      t.doublePrecision,
+    )
+    await resume()
+    expect((await read)!.delay).toBeLessThanOrEqual(remaining)
+  })
+
+  test("it reads no run time more than within seconds after the time of the statement", async () => {
+    await add(11)
+    expect(await nextDueDelay({ within: 10 })).toBe(10)
+    expect(await nextDueDelay({ within: 9.5 })).toBe(null)
+  })
+
+  /** Runs a claim cycle of worker `w` at T(1) with `slots` slots, and returns its claims, the delays that it read, the errors of its reads, and the number of its statements that read them. */
+  async function cycle(
+    slots: number,
+    conn: Pick<Conn, "execute"> = testSchema.conn,
+    now: Date | null = T(1),
+  ) {
+    const idle: (number | null)[] = []
+    const errors: unknown[] = []
+    const { target, labels } = recordLabels(conn)
+    const claims = await claimCycle(testSchema.db.$queryOn(target), {
+      ...W("w"),
+      slots,
+      now,
+      nextDue: {
+        within: 1000,
+        onRead: next => idle.push(next?.delay ?? null),
+        onError: error => errors.push(error),
+      },
+    })
+    const nextDueReads = labels.filter(label => label === toStatementLabel("claim:next-due"))
+    return {
+      claims: claims.map(claim => claim.id),
+      idle,
+      errors,
+      nextDueReads: nextDueReads.length,
+    }
+  }
+
+  test("a cycle reads and reports the next run time when it ends with free slots, and neither when it fills them", async () => {
+    const ready = await add(0, { priority: 1 })
+    await add(5)
+    expect(await cycle(2)).toEqual({ claims: [ready.id], idle: [4], errors: [], nextDueReads: 1 })
+    const due = await add(0, { priority: 1, queue: "q" })
+    expect(await cycle(1)).toEqual({ claims: [due.id], idle: [], errors: [], nextDueReads: 0 })
+  })
+
+  test("a read that fails goes to onError, and the cycle still returns its claims", async () => {
+    const ready = await add(0, { priority: 1 })
+    const failure = new Error("the read failed")
+    const failing: Pick<Conn, "execute"> = {
+      execute: statement =>
+        getStatementLabel(statement.text) === toStatementLabel("claim:next-due")
+          ? Promise.reject(failure)
+          : testSchema.conn.execute(statement),
+    }
+    expect(await cycle(2, failing)).toEqual({
+      claims: [ready.id],
+      idle: [],
+      errors: [failure],
+      nextDueReads: 1,
+    })
+  })
+
+  test("a due job that the cycle cannot claim, behind the active job of its queue, gives no delay", async () => {
+    const head = await add(0, { queue: "q" })
+    await add(0.5, { queue: "q" })
+    expect(await cycle(1)).toEqual({ claims: [head.id], idle: [], errors: [], nextDueReads: 0 })
+    expect(await cycle(1)).toEqual({ claims: [], idle: [null], errors: [], nextDueReads: 1 })
+  })
+
+  test("a job that becomes due during the cycle at a higher priority than the level that the cycle left gives a delay that is not positive", async () => {
+    const ready = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+    const worker = await testSchema.connect({ pauses: ["claim_plain"] })
+    const resume = await pauseAt(testSchema.conn, "claim_plain")
+    const result = cycle(2, worker, null)
+    await waitForLock(testSchema.conn, worker.pid)
+    // Due at its insert, after the first peek of the cycle.
+    await enqueue(testSchema.conn, testSchema.table, { task: "t", priority: 1 })
+    await resume()
+    const { claims, idle } = await result
+    expect(claims).toEqual([ready.id])
+    expect(idle).toHaveLength(1)
+    expect(idle[0]).not.toBeNull()
+    expect(idle[0]!).toBeLessThanOrEqual(0)
   })
 })
 

@@ -33,6 +33,7 @@ export type StatementOperation =
   | "admin:delete-failed"
   | "migrate:lock"
   | "claim:peek"
+  | "claim:next-due"
   | "claim:plain"
   | "claim:queued"
   | "heartbeat:extend"

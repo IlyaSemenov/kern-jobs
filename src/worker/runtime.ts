@@ -1,4 +1,5 @@
-// Runtime of a worker: checks its schema, returns the jobs of a previous worker of its id, claims jobs of its tasks into free slots, at each poll interval and when a notification of its installation arrives, runs their handlers under kept leases, settles them, runs the reaper, and tells its readiness and state.
+// Runtime of a worker: checks its schema, returns the jobs of a previous worker of its id, claims jobs of its tasks into free slots, runs their handlers under kept leases, settles them, runs the reaper, and tells its readiness and state.
+// It claims at each poll interval, at the next run time of a pending job that a claim cycle read, and when a notification of its installation arrives.
 // Claims and settlements use the pool of the worker; heartbeats use a connection of their own, and notifications the listening connection of the driver.
 
 import {
@@ -86,7 +87,7 @@ export interface RuntimeOptions {
   heartbeatInterval?: number | undefined
   /** Seconds before the end of an unconfirmed lease at which the handler is aborted; a sixth of the shortest lease when omitted. */
   abortMargin?: number | undefined
-  /** Seconds between claim cycles while slots are free. */
+  /** Longest sleep in seconds between claim cycles while slots are free; a cycle that saw a pending job of the tasks of the worker due sooner wakes at its run time. */
   pollInterval: number
   /** Seconds from the start of a claim cycle that a notification started and that claimed nothing, before which a notification starts no other cycle; `defaultNotificationSpacing` when omitted. */
   notificationSpacing?: number | undefined
@@ -184,6 +185,16 @@ function toWorkerLock(table: JobTable, id: string): { key: string; busyMessage: 
 
 /** Seconds of the spacing of the claim cycles that notifications start after one of them claimed nothing. */
 export const defaultNotificationSpacing = 0.05
+
+/** Returns the sleep in seconds of the claim loop at monotonic time `now` until the check at monotonic time `checkAt`, or `undefined` for the poll interval without one: zero for a check that has passed, and otherwise at most the poll interval. */
+function toIdleSleep(
+  checkAt: number | undefined,
+  now: number,
+  pollInterval: number,
+): number | undefined {
+  if (checkAt === undefined) return undefined
+  return Math.min(pollInterval, Math.max(0, (checkAt - now) / 1000))
+}
 
 /** Maximum number of jobs that one batch of the return at the start of a worker returns. */
 const recoveryLimit = 100
@@ -479,39 +490,69 @@ export function startRuntime(o: RuntimeOptions): Worker {
   let recovered = false
 
   const claimState = createClaimState()
-  /** Runs a round of the claim loop, and resolves to whether it claimed a job. */
-  async function claimRound(): Promise<boolean> {
+  /** Check of the claim loop at a run time that a cycle read: the run time, as `NextDue` gives it, and the monotonic time of the check. */
+  interface DueCheck {
+    runAt: number
+    at: number
+  }
+  /**
+   * Outcome of a round of the claim loop: whether it claimed a job, whether it ran a claim cycle, also one that failed, and the check at the next run time that its cycle read when it ended with free slots, or `null`.
+   */
+  interface ClaimRoundOutcome {
+    claimed: boolean
+    cycled: boolean
+    nextDue: DueCheck | null
+  }
+  /**
+   * Checks at the run times that cycles read, in ascending order of their times, each until a cycle that starts at or after it, whose peek sees the jobs due by then.
+   * A later read adds a check and drops none: it may no longer take an earlier read run time, such as behind 50 jobs of other tasks of a notification due before it.
+   * A run time has one check, at the earliest of its reads: the time of a check grows with the time that the answer of its read takes, so that the reads of one run time give different times.
+   * Every check is at most a poll interval after its read, so the list holds at most the run times that the reads of a poll interval give.
+   */
+  const dueChecks: DueCheck[] = []
+  /** Adds the check `check` to `dueChecks`, or moves the check of its run time to it when it is earlier. */
+  function addDueCheck(check: DueCheck) {
+    const known = dueChecks.findIndex(other => other.runAt === check.runAt)
+    if (known !== -1) {
+      if (dueChecks[known]!.at <= check.at) return
+      dueChecks.splice(known, 1)
+    }
+    const index = dueChecks.findIndex(other => other.at > check.at)
+    dueChecks.splice(index === -1 ? dueChecks.length : index, 0, check)
+  }
+  async function claimRound(): Promise<ClaimRoundOutcome> {
+    const outcome: ClaimRoundOutcome = { claimed: false, cycled: false, nextDue: null }
     if (!schemaChecked) {
       let check
       try {
         check = await o.checkSchema!(database)
       } catch (error) {
         emit({ type: "schema-error", error })
-        return false
+        return outcome
       }
       schemaChecked = true
       startMaintenance()
       if (check.notifications) startListening()
     }
     const free = o.concurrency - executions.size
-    if (stopping || free <= 0) return false
+    if (stopping || free <= 0) return outcome
     // A worker that cannot heartbeat could not keep a new lease, and every job it claimed would spend an attempt.
     waitingForHeartbeat = !heartbeat.healthy()
-    if (waitingForHeartbeat) return false
-    let claimed = false
+    if (waitingForHeartbeat) return outcome
     try {
       if (!recovered) {
         await recoverJobs()
         recovered = true
         // The claim cycle does not check the stop and the heartbeat before its first statement, and both may have changed during the return.
-        if (stopping) return false
+        if (stopping) return outcome
         waitingForHeartbeat = !heartbeat.healthy()
-        if (waitingForHeartbeat) return false
+        if (waitingForHeartbeat) return outcome
       }
       // A worker without tasks claims nothing; one statement proves a connection of the pool beside the heartbeat's.
       if (taskNames.length === 0) {
         if (!poolProven) await database.query`select 1`.comment(toStatementLabel("worker:ping"))
       } else {
+        outcome.cycled = true
         await claimCycle(
           db.$queryOn(timedDriver),
           {
@@ -522,8 +563,21 @@ export function startRuntime(o: RuntimeOptions): Worker {
             defaultLease: lease,
             failureMaxAttempts,
             onClaim(claim) {
-              claimed = true
+              outcome.claimed = true
               start(claim, sentAt)
+            },
+            nextDue: {
+              within: o.pollInterval,
+              onRead(next) {
+                // Counted from the answer, after the end of the read on the server, so the check is never before the run time.
+                if (next !== null) {
+                  outcome.nextDue = {
+                    runAt: next.runAt,
+                    at: monotonicNow() + Math.max(0, next.delay) * 1000,
+                  }
+                }
+              },
+              onError: error => emit({ type: "claim-error", error }),
             },
             proceed: () => !stopping && heartbeat.healthy(),
           },
@@ -533,24 +587,31 @@ export function startRuntime(o: RuntimeOptions): Worker {
       }
     } catch (error) {
       emit({ type: "claim-error", error })
-      return claimed
+      return outcome
     }
     poolProven = true
     // The heartbeat may have failed while the statement ran; then the next successful heartbeat makes the worker ready.
     becomeReady()
-    return claimed
+    return outcome
   }
+  // A round returns the sleep before the next one, or nothing for the poll interval; a wake, such as of a notification, ends the sleep sooner, and the spacing of notifications does not delay the end of the sleep.
   const claimLoop: Loop = startLoop(
     async () => {
       if (stopping) return
+      const startedAt = monotonicNow()
       // The round serves the notifications before it, whatever started it, and tells the wakes of the next ones whether it claimed.
       notificationWake.startCycle()
-      let claimed = false
+      let outcome: ClaimRoundOutcome = { claimed: false, cycled: false, nextDue: null }
       try {
-        claimed = await claimRound()
+        outcome = await claimRound()
       } finally {
-        notificationWake.endCycle(claimed)
+        notificationWake.endCycle(outcome.claimed)
       }
+      // A round without a cycle, such as without a free slot, sleeps the poll interval and keeps the check for the cycle that a wake starts, such as of a freed slot.
+      if (!outcome.cycled) return undefined
+      while (dueChecks.length > 0 && dueChecks[0]!.at <= startedAt) dueChecks.shift()
+      if (outcome.nextDue !== null) addDueCheck(outcome.nextDue)
+      return toIdleSleep(dueChecks[0]?.at, monotonicNow(), o.pollInterval)
     },
     { interval: o.pollInterval, onError: error => emit({ type: "claim-error", error }) },
   )

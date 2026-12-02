@@ -1650,9 +1650,9 @@ export const jobsMatrix = defineMatrix({
           research: research("dispatch.md#a-job-that-becomes-due-later"),
           cells: {
             kern: {
-              status: "unsupported",
-              note: "Polling finds the delayed jobs.",
-              plan: backlog("wakeup-at-run-time.md"),
+              status: "supported",
+              note: "A worker with a free slot wakes at the run time of a pending job that it has seen.",
+              href: "/workers/#start-jobs-as-soon-as-they-are-enqueued",
             },
             graphile: {
               status: "unsupported",

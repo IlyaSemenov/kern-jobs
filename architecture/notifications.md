@@ -76,7 +76,7 @@ Every wake goes through the claim loop of `worker/loop.ts`, which runs one round
 - A notification that arrives while a round runs waits for its end, since only then the worker knows whether it claimed a job: the next round starts at once, or at the end of the spacing that lasts then.
   It is not dropped, since its job may have committed after the snapshot of the statements of the round.
 - A round that another source starts serves the notifications that wait, since its first statement reads what they committed, so it cancels the wake that is set.
-- A freed slot, a subscription that takes effect, a recovered heartbeat, and the poll interval start a round whatever the spacing.
+- A freed slot, a subscription that takes effect, a recovered heartbeat, the [next run time](claiming.md#next-run-time) that the round before read, and the poll interval start a round whatever the spacing.
 - A round that fails, or that sends no claim statement, such as without a free slot, counts as one that claimed nothing.
 
 ## Costs
@@ -93,11 +93,11 @@ What turning the notifications on costs an installation, which the user document
 
 The poll finds these:
 
-- A job that is due later: its notification wakes the workers when it commits, when a claim cycle finds it not yet due, and nothing wakes them at its run time.
 - The next job of a queue whose active job ends, when the worker that ran it does not claim it, such as one that implements another set of tasks or stops: a complete sends no notification.
 - A due job that a producer held locked while a cycle passed it, when the producer leaves it due without moving it earlier, such as by `keep`.
 - The notifications sent while the listening connection is lost, until the subscription listens again and wakes the worker.
 - The jobs of an installation whose notifications were turned on while a worker ran, until that worker restarts.
+- A job due later behind 50 run times of other tasks of its priority and class, due before it or at the same time, which the [read of the next run time](claiming.md#next-run-time) does not take.
 
 Other limitations:
 
@@ -110,7 +110,7 @@ Other limitations:
 - `sql/job-notifications.test.ts` checks which writes send a notification, on the schema of the history, by a subscription of its own: `recordNotifications` of `test-harness/notifications.ts` tells that a write sent none by a notification that it sends after the write and waits for, since notifications arrive in the order of their commits.
   On a private cluster with `max_prepared_transactions`, it checks that a transaction that enqueued can be prepared and committed after the notifications were turned off, and cannot be prepared while they are on.
 - `migration/migrate.test.ts` checks the setting, and `worker/notifications.test.ts` the spacing.
-- `worker/runtime.test.ts` checks the subscription and the wakes on a driver that `watchDriver` of `worker/test-harness.ts` wraps, with a poll interval of 30 seconds, which tells a wake of a notification from the poll.
+- `worker/runtime.test.ts` checks the subscription and the wakes on a driver that `watchDriver` of `worker/test-harness.ts` wraps, with a poll interval of 30 seconds, which tells a wake of a notification or of a run time from the poll.
 - `worker/faults/restart.test.ts` checks that a worker listens again after a restart of the server, and that a job that commits while it is idle then starts long before its poll.
 - `tests/worker.test.ts` checks through the public API, on each driver, that a job that commits starts long before the poll, also on a worker of a role that cannot alter the job table.
 - `worker/notifications.bench.ts` measures the delay of dispatch, the claim cycles of idle workers by the spacing, and the commits a second of producers with the triggers disabled and enabled.

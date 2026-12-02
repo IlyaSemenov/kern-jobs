@@ -18,7 +18,6 @@ Publish in the user guide what throughput and latency kern-jobs reaches on state
 - Measure what the notifications cost producers, which `src/worker/notifications.bench.ts` measures only with `fsync` off: the commits a second and the percentiles of the time of a commit of 1, 16, and 48 producers that each commit one write of a table of the application and one enqueue, with the triggers disabled and enabled, with and without listening sessions, on the minimum and the newest supported versions of PostgreSQL.
   Compare them with the same producers that commit only the write of the table of the application, and sample the wait events of `pg_stat_activity` during each run.
   State the result in `docs/workers/index.md`, which describes the cost without a number, and in the decision of the notifications that an installation turns on.
-- Keep the latency of delayed jobs out of the positioning until [the wakeup at the run time](wakeup-at-run-time.md): it depends on `pollInterval`.
 
 ## Open questions
 

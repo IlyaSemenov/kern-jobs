@@ -1,5 +1,5 @@
 // Worker claims identify the active jobs a worker can heartbeat and settle.
-// The claim cycle fills its slots level by level, from the highest priority of ready jobs that a peek finds, and combines at each level batches of jobs without a queue with the heads of free queues.
+// The claim cycle fills its slots level by level, from the highest priority of ready jobs that a peek finds, and combines at each level batches of jobs without a queue with the heads of free queues; a cycle that ends with free slots reads when the next pending job is due.
 // Every claim statement must run in its own autocommit transaction: claimQueued takes a transaction-level advisory lock of its queue, which an explicit transaction would hold until its commit.
 
 import {
@@ -13,6 +13,8 @@ import {
   type RecordOf,
   sql,
   type SqlPart,
+  type TableAlias,
+  unsafeSql,
   type UntypedExpression,
 } from "kern-orm"
 
@@ -220,14 +222,50 @@ export async function claimQueued(
   return { kind: "job", queue, claim: toClaim(row.job, row.lag_seconds!) }
 }
 
-/** Highest priorities of the ready jobs of each class under a bound, `null` for a class without one. */
+/** Highest priorities of the ready jobs of each class under a bound, `null` for a class without one, and the time of the peek. */
 export interface PeekedLevels {
   plain: number | null
   queued: number | null
+  /** Time of the statement, truncated to milliseconds. */
+  now: Date
 }
 
 /** Bound of a peek above every priority, outside the range of `smallint`. */
 const noBound = maxPriority + 1
+
+/**
+ * Run times of a priority and class that the read of the next run time takes at most: no index orders the pending jobs of a task by `run_at`, so reading until the first job of the worker would read every deferred job of other tasks on every idle cycle.
+ * A job of the worker behind them waits for a later cycle, such as of the poll, rather than the worker waking at the last of them to read on, whose cycle would reread the ready jobs of other tasks that its peek passes.
+ */
+const nextDueWindow = 50
+
+/** Returns SQL of the condition that a row is pending of one class, queued jobs or jobs without a queue, which the partial indexes of the priorities of both classes have. */
+function isPendingOfClassSql(row: TableAlias<typeof job>, queued: boolean): UntypedExpression {
+  return sql`${row.state} = 'pending' and ${row.queue} is ${queued ? sql`not null` : sql`null`}`
+}
+
+/**
+ * Returns SQL of a loose index scan over the distinct priorities of the pending rows of one class below `below`, from the highest down, with `value(priority)` of each, as a recursive query `levels(priority, value)` whose recursion goes on only while `next` of the previous row holds.
+ */
+function scanLevelsSql(
+  queued: boolean,
+  below: SqlPart,
+  value: (level: SqlPart) => SqlPart,
+  next: SqlPart,
+): UntypedExpression {
+  const nextLevel = aliasOf(job, "j")
+  return sql`with recursive levels(priority, value) as (
+      (select p.priority, ${value(identifier("p", "priority"))}
+       from (select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < ${below}
+             order by ${nextLevel.priority} desc limit 1) p)
+      union all
+      select n.priority, ${value(identifier("n", "priority"))}
+      from levels l, lateral (
+        select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < l.priority
+        order by ${nextLevel.priority} desc limit 1) n
+      where ${next}
+    )`
+}
 
 /**
  * Returns SQL of the highest priority below `below` of the ready jobs of the tasks `tasks` at `now` of one class, queued jobs or jobs without a queue, or NULL for none: a scalar subquery of a loose index scan over the priorities of its pending rows, which probes each one in turn and ends at the first with a ready job.
@@ -235,31 +273,36 @@ const noBound = maxPriority + 1
  * The probe orders by `run_at` under the equality of the priority, which matches the index: without the order, or as `exists`, the planner chose a sequential scan of the table for the table with statistics, which reads every row for a priority that has only deferred jobs.
  */
 function topLevelSql(queued: boolean, below: SqlPart, now: SqlPart, tasks: SqlPart) {
-  // The rows that the probe of a level reads, and those that give the next level below.
   const probed = aliasOf(job, "r")
-  const nextLevel = aliasOf(job, "j")
-  const isPendingOfClass = (row: typeof probed) =>
-    sql`${row.state} = 'pending' and ${row.queue} is ${queued ? sql`not null` : sql`null`}`
   const ready = (level: SqlPart) =>
     sql`coalesce((select true from ${probed}
-                  where ${isPendingOfClass(probed)} and ${probed.priority} = ${level} and ${probed.runAt} <= ${now} and ${probed.task} = any(${tasks})
+                  where ${isPendingOfClassSql(probed, queued)} and ${probed.priority} = ${level} and ${probed.runAt} <= ${now} and ${probed.task} = any(${tasks})
                   order by ${probed.runAt} limit 1), false)`
-  return sql`(with recursive levels(priority, ready) as (
-      (select p.priority, ${ready(identifier("p", "priority"))}
-       from (select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClass(nextLevel)} and ${nextLevel.priority} < ${below}
-             order by ${nextLevel.priority} desc limit 1) p)
-      union all
-      select n.priority, ${ready(identifier("n", "priority"))}
-      from levels l, lateral (
-        select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClass(nextLevel)} and ${nextLevel.priority} < l.priority
-        order by ${nextLevel.priority} desc limit 1) n
-      where not l.ready
-    )
-    select priority from levels where ready)`
+  return sql`(${scanLevelsSql(queued, below, ready, sql`not l.value`)}
+    select priority from levels where value)`
 }
 
 /**
- * Returns the highest priority below `below` of the ready jobs of the tasks of the worker of each class, jobs without a queue and queued jobs, in one statement of `query`.
+ * Returns SQL of the earliest next run time of a job of the tasks `tasks` of one class, queued jobs or jobs without a queue, or NULL for none.
+ * Of each priority, it takes the run times in `(dueAfter, until]`, at most the first `nextDueWindow` of any task, and the first of a task of `tasks` among them.
+ * It is a scalar subquery of a loose index scan over all the priorities of the pending rows of the class, as `topLevelSql`, which reads the run times of each in the order of the index of the priorities of the class.
+ */
+function nextDueSql(queued: boolean, dueAfter: SqlPart, until: SqlPart, tasks: SqlPart) {
+  const deferred = aliasOf(job, "r")
+  // A literal rather than a parameter: under a generic plan, PostgreSQL estimates a limit of a parameter as a tenth of the rows, which made the estimated cost of the statement cross `jit_above_cost` and compile it on every execution.
+  const window = unsafeSql(String(nextDueWindow))
+  const nextRunAt = (level: SqlPart) =>
+    sql`(select min(s.run_at)
+       from (select ${deferred.runAt}, ${deferred.task} from ${deferred}
+             where ${isPendingOfClassSql(deferred, queued)} and ${deferred.priority} = ${level} and ${deferred.runAt} > ${dueAfter} and ${deferred.runAt} <= ${until}
+             order by ${deferred.runAt} limit ${window}) s
+       where s.task = any(${tasks}))`
+  return sql`(${scanLevelsSql(queued, param(t.integer, noBound), nextRunAt, sql`true`)}
+    select min(value) from levels)`
+}
+
+/**
+ * Returns the highest priority below `below` of the ready jobs of the tasks of the worker of each class, jobs without a queue and queued jobs, and the time of the statement, in one statement of `query`.
  * It counts due jobs, not the jobs that the worker can claim: a ready job behind the head of its queue, in a busy queue, or locked by a producer counts.
  * Its cost grows with the priorities of pending jobs that it passes above the first one with a ready job, not with their deferred jobs; the probe of a priority reads its ready jobs of other tasks before one of the worker.
  */
@@ -271,12 +314,56 @@ export async function peekLevels(
   const tasks = param(t.array(t.text), o.tasks)
   // The bound is always a value rather than an optional condition, so that it stays an index condition under a generic plan; `int`, since the bound above every priority is outside `smallint`.
   const below = param(t.integer, o.below ?? noBound)
-  return await query`
-    select ${topLevelSql(false, below, now, tasks)} as plain, ${topLevelSql(true, below, now, tasks)} as queued
+  const row = await query`
+    select ${topLevelSql(false, below, now, tasks)} as plain, ${topLevelSql(true, below, now, tasks)} as queued,
+      floor(extract(epoch from ${now}) * 1000)::float8 as now_ms
     where ${pauseSql("claim_peek")}`
     .comment(toStatementLabel("claim:peek"))
-    .select({ plain: t.smallint.nullable(), queued: t.smallint.nullable() })
+    .select({
+      plain: t.smallint.nullable(),
+      queued: t.smallint.nullable(),
+      now_ms: t.doublePrecision,
+    })
     .take()
+  return { plain: row.plain, queued: row.queued, now: new Date(row.now_ms) }
+}
+
+/** Next run time of a pending job of the tasks of a worker, which `peekNextDue` reads. */
+export interface NextDue {
+  /** The run time in microseconds since the epoch, exact, so that reads of one run time give equal values. */
+  runAt: number
+  /** Seconds from the end of the read to the run time, which is not positive for a run time that has come. */
+  delay: number
+}
+
+/**
+ * Returns the earliest next run time of a job of the tasks of the worker, or `null` without one, in one statement of `query`.
+ * It reads the run times after `dueAfter` and at most `within` seconds after the time of the statement, of each priority of the pending jobs of both classes, as `nextDueSql` reads them.
+ * The server computes the delay, so the clocks of the worker and the server are never compared.
+ * `within` is the longest sleep of the worker, beyond which a run time changes nothing, so that a read beside deferred jobs that are due later stops at the first of each priority.
+ * `dueAfter` must not be later than the time of the first peek of the cycle: a job that was due before it and that the cycle could not claim, such as behind the active job of its queue, then gives no delay, and a job that became due during the cycle gives one that is not positive when it is among the run times that the read takes.
+ * An earlier one, such as truncated to milliseconds, can add a cycle, and the jobs due between it and the first peek take places among the run times that the read takes.
+ */
+export async function peekNextDue(
+  query: DbSqlQueryTemplate,
+  o: Pick<ClaimOptions, "tasks" | "now"> & { dueAfter: Date; within: number },
+): Promise<NextDue | null> {
+  const now = nowSql(o.now)
+  const tasks = param(t.array(t.text), o.tasks)
+  const dueAfter = param(t.timestamptz, o.dueAfter)
+  const until = sql`${now} + make_interval(secs => ${param(t.doublePrecision, o.within)})`
+  // The delay counts from the end of the read rather than from the time of the statement, so that the time of the read does not add to the sleep; a given `now` stands for both.
+  const end = o.now ? now : sql`clock_timestamp()`
+  // `extract` gives an exact numeric, and microseconds since the epoch fit a double exactly until 2255; the read takes no run time beyond `within` from now.
+  // OFFSET 0 keeps the subquery from being pulled up, which would copy its scans into both uses of `d.at` and run them twice.
+  const row = await query`
+    select (extract(epoch from d.at) * 1000000)::float8 as run_at, extract(epoch from d.at - ${end})::float8 as delay
+    from (select least(${nextDueSql(false, dueAfter, until, tasks)}, ${nextDueSql(true, dueAfter, until, tasks)}) as at offset 0) d
+    where ${pauseSql("claim_next_due")}`
+    .comment(toStatementLabel("claim:next-due"))
+    .select({ run_at: t.doublePrecision.nullable(), delay: t.doublePrecision.nullable() })
+    .take()
+  return row.run_at === null || row.delay === null ? null : { runAt: row.run_at, delay: row.delay }
 }
 
 /** Counters of claim cycles. */
@@ -311,6 +398,16 @@ function dropPassedLevels(state: ClaimState, below: number, above: number | null
   }
 }
 
+/** Read of the next run time at the end of a claim cycle with slots left. */
+export interface NextDueRead {
+  /** Seconds after the time of the read beyond which it reads no run time, the longest sleep of the worker. */
+  within: number
+  /** Receives the next run time, or `null` without one. */
+  onRead(next: NextDue | null): void
+  /** Receives the error of a read that failed; the cycle ends without it, since the read only tells when to check again. */
+  onError(error: unknown): void
+}
+
 /** Options of a claim cycle. */
 export interface ClaimCycleOptions extends ClaimOptions {
   slots: number
@@ -319,6 +416,11 @@ export interface ClaimCycleOptions extends ClaimOptions {
    * Receives each claim as soon as its statement returns: the claim is committed, and if a later statement of the cycle failed, only this worker could run the job before its lease expires.
    */
   onClaim?: (claim: Claim) => void
+  /**
+   * Read of the next run time when the cycle ends with slots left, by `peekNextDue` in one more statement after the peek that found no ready level; a cycle that fills its slots, or that `proceed` ends, reads none, and so does a cycle without this option.
+   * A read that fails goes to `onError` rather than failing the cycle.
+   */
+  nextDue?: NextDueRead
   /**
    * Checked before each statement after the first; the cycle ends when it returns false, such as when the worker can no longer keep new leases or stops.
    */
@@ -331,6 +433,7 @@ export interface ClaimCycleOptions extends ClaimOptions {
  * At each level, slots are split between jobs without a queue and queued jobs, with the larger half alternating between the fills of the level; a class that has no ready jobs at the level leaves its share to the other.
  * Queues are visited round-robin from the cursor of the worker at the level, and a busy queue is skipped until the end of the cycle.
  * A `23505` on the active-queue index, from a stale snapshot, is retried at most `maxRetries` times per cycle.
+ * A cycle that runs out of levels with slots left reads the next run time after the time of its first peek by `nextDue`.
  */
 export async function claimCycle(
   query: DbSqlQueryTemplate,
@@ -349,13 +452,26 @@ export async function claimCycle(
   const proceed = () => statements++ === 0 || (o.proceed?.() ?? true)
   const skip: QueueRef[] = []
   const retries = { count: 0 }
-  // A job that becomes ready above a level that the cycle has left waits for the next cycle.
+  // A job that becomes ready above a level that the cycle has left waits for the next cycle, which the read of the next run time starts at once for a job whose run time came during the cycle and that the read takes.
   let below = noBound
+  let dueAfter: Date | undefined
   while (result.length < o.slots && proceed()) {
     const top = await peekLevels(query, { ...o, below })
+    dueAfter ??= top.now
     const level = Math.max(top.plain ?? -Infinity, top.queued ?? -Infinity)
     if (level === -Infinity) {
       dropPassedLevels(state, below, null)
+      // A separate statement, so that a peek that finds a level, as on a cycle that fills its slots, does not plan the read of the run times.
+      if (o.nextDue && proceed()) {
+        let next: NextDue | null
+        try {
+          next = await peekNextDue(query, { ...o, dueAfter, within: o.nextDue.within })
+        } catch (error) {
+          o.nextDue.onError(error)
+          break
+        }
+        o.nextDue.onRead(next)
+      }
       break
     }
     dropPassedLevels(state, below, level)
