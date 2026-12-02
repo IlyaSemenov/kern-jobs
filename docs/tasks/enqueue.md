@@ -135,4 +135,4 @@ Grant that role:
 - `USAGE` on the schema `kern_jobs`;
 - `SELECT`, `INSERT`, and `UPDATE` on the table `job`;
 - `EXECUTE` on the functions `enqueue`, `enqueue_items`, `check_enqueue`, `check_items`, and `check_merge`;
-- with the [notifications](../workers/#start-jobs-as-soon-as-they-are-enqueued) on, `EXECUTE` on the function `pg_notify`.
+- with the [notifications](../workers/polling#notifications) on, `EXECUTE` on the function `pg_notify`.

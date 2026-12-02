@@ -117,4 +117,4 @@ Other limitations:
 
 ## Open questions
 
-- The cost of the notifications to producers is measured only on one virtual machine, with the data directory on tmpfs and `fsync` off, where the flush under the lock of the commit costs nothing, and on one version of PostgreSQL.
+- The cost of the notifications to producers is measured only on one virtual machine and one version of PostgreSQL, whose virtual disk commits about 150 times a second from one connection; a disk with a faster flush raises the rate that the commits that notify share.

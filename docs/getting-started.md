@@ -176,4 +176,4 @@ On SIGTERM or SIGINT, `stopOnSignals` stops the worker, closes the database clie
 In a process that also serves your application, [call `stop`](./workers/stopping#stop-from-your-code) from its shutdown instead.
 
 A job whose handler returns is done, and a job whose handler throws runs again later.
-[Running Workers](./workers/) and the pages after it describe handlers, retries, leases, and stopping, and [Monitoring](./operations/monitoring) describes how to watch workers and jobs in production.
+[Running Workers](./workers/) and the pages after it describe handlers, [polling and notifications](./workers/polling), retries, leases, and stopping, and [Monitoring](./operations/monitoring) describes how to watch workers and jobs in production.

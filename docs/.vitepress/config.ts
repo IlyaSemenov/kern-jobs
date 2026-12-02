@@ -59,6 +59,7 @@ export default defineConfig({
         items: [
           { text: "Running Workers", link: "/workers/" },
           { text: "Writing Handlers", link: "/workers/handlers" },
+          { text: "Polling and Notifications", link: "/workers/polling" },
           { text: "Retries", link: "/workers/retries" },
           { text: "Failure Handlers", link: "/workers/failure-handlers" },
           { text: "Leases", link: "/workers/leases" },

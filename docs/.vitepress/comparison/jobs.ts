@@ -1623,7 +1623,7 @@ export const jobsMatrix = defineMatrix({
             kern: {
               status: "supported",
               note: "With `notifications` of `migrateJobs`, off by default.",
-              href: "/workers/#start-jobs-as-soon-as-they-are-enqueued",
+              href: "/workers/polling#notifications",
             },
             graphile: {
               status: "supported",
@@ -1651,8 +1651,8 @@ export const jobsMatrix = defineMatrix({
           cells: {
             kern: {
               status: "supported",
-              note: "A worker with a free slot wakes at the run time of a pending job that it has seen.",
-              href: "/workers/#start-jobs-as-soon-as-they-are-enqueued",
+              note: "A delayed job or a retry that an idle worker has seen starts at its run time.",
+              href: "/workers/polling",
             },
             graphile: {
               status: "unsupported",

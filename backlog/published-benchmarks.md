@@ -15,9 +15,9 @@ Publish in the user guide what throughput and latency kern-jobs reaches on state
   - the description in `package.json`, of the GitHub repository, and of the kern-jobs line of the GitHub profile, if the measurements are worth naming there;
   - the matrix of `docs/comparison.md` with a row of the throughput and latency.
 - Measure the delay of dispatch with the [notifications](../architecture/notifications.md) on, and off at poll intervals of 1, 0.1, 0.05, and 0.01 seconds, each with the claim statements a second of the idle workers, with 1, 16, and 64 idle workers, paired by the id of the job and read from one clock: a handler can start before its producer gets the answer to its commit, so keep the negative delays.
-- Measure what the notifications cost producers, which `src/worker/notifications.bench.ts` measures only with `fsync` off: the commits a second and the percentiles of the time of a commit of 1, 16, and 48 producers that each commit one write of a table of the application and one enqueue, with the triggers disabled and enabled, with and without listening sessions, on the minimum and the newest supported versions of PostgreSQL.
+- Measure what the notifications cost producers, which `src/worker/notifications.bench.ts` measures on one virtual machine: the commits a second and the percentiles of the time of a commit of 1, 16, and 48 producers that each commit one write of a table of the application and one enqueue, with the triggers disabled and enabled, with and without listening sessions, on the minimum and the newest supported versions of PostgreSQL.
   Compare them with the same producers that commit only the write of the table of the application, and sample the wait events of `pg_stat_activity` during each run.
-  State the result in `docs/workers/index.md`, which describes the cost without a number, and in the decision of the notifications that an installation turns on.
+  State the result in `docs/workers/polling.md`, which describes the cost without a number, and in the decision of the notifications that an installation turns on.
 
 ## Open questions
 

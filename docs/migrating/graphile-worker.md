@@ -19,7 +19,7 @@ Graphile Worker and kern-jobs have similar concepts, but their semantics differ,
 
 `transferGraphileWorkerJobs` enqueues each job that waits in Graphile Worker in kern-jobs and deletes it from Graphile Worker, in one transaction.
 Call it after `migrateJobs`, with your task definitions, such as in the script that applies your migrations.
-Pass `migrateJobs` there the options of your deploy, such as [`notifications`](../workers/#start-jobs-as-soon-as-they-are-enqueued): a call without them turns the notifications off.
+Pass `migrateJobs` there the options of your deploy, such as [`notifications`](../workers/polling#notifications): a call without them turns the notifications off.
 
 ```ts [src/migrate.ts]
 import { postgresJsDriver } from "kern-jobs/drivers/postgres-js"

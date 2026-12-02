@@ -207,7 +207,7 @@ Give the client of a worker at least two connections: the worker keeps one of th
 With one connection, the worker never becomes [ready](./operations/monitoring#check-the-health-of-a-worker) and takes no jobs.
 The worker can share the client with the rest of your application, such as with the handlers and with `createJobs`; give the client a connection for each of the [handlers that run at once](./workers/#run-several-jobs-at-once) and query the database through it, besides the two of the worker.
 
-With the [notifications](./workers/#start-jobs-as-soon-as-they-are-enqueued) on, each driver whose workers listen also keeps one connection for them, beside the pool of its client, so create one driver for the workers of a client.
+With the [notifications](./workers/polling#notifications) on, each driver whose workers listen also keeps one connection for them, beside the pool of its client, so create one driver for the workers of a client.
 A driver over a node-postgres pool with `verify`, or over a client of another copy of the `postgres` package than the one that the driver imports, cannot listen: its workers start without listening, and without an error, and find new jobs by their other checks, such as the poll.
 
 Connect the worker to PostgreSQL directly or through a pooler in session mode.
