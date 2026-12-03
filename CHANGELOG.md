@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.14.0
+
+### Minor Changes
+
+- 8cda332: `migrateJobs` called without `notifications` keeps the notifications as they are, rather than turning them off.
+
 ## 0.13.0
 
 ### Minor Changes
