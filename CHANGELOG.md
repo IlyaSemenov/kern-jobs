@@ -1,5 +1,14 @@
 # kern-jobs
 
+## 0.13.0
+
+### Minor Changes
+
+- 3c7f7db: Add `notifications` to `migrateJobs`: with it on, an idle worker starts a new job soon after its enqueue commits rather than at its next poll.
+- bff7ead: Without `pollInterval`, a worker that listens to the notifications that `migrateJobs` turned on checks for jobs every 30 seconds rather than every second.
+- 1b4bf54: Require a driver of kern-orm 0.37 or later, or kern-db 0.21 or later, in the worker and `migrateJobs`.
+- 38a9a60: An idle worker starts a delayed job, a retry, or a debounced job at its run time rather than at its next poll.
+
 ## 0.12.0
 
 ### Minor Changes
