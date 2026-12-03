@@ -409,7 +409,7 @@ describe("start order", () => {
     await resume()
     const err = await stale.catch(e => e)
     expect(isUniqueViolation(err, "job_active_queue_idx")).toBe(true)
-    const stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0 }
+    const stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0, levels: 0 }
     expect(await claimCycle(b.query, { ...W("b"), slots: 1, now: T(5) }, stats)).toEqual([])
     expect((await jobs(testSchema.conn.query, sql`id = ${j3.id}`))[0]!.state).toBe("pending")
   })
@@ -560,6 +560,27 @@ describe("priorities", () => {
     expect([...state.keys()]).toEqual([0])
     expect(await cycle(1, state)).toEqual([])
     expect(state.size).toBe(0)
+  })
+
+  test("a cycle counts the levels that its peeks found, also of a due job that it cannot claim, and none of deferred jobs or of jobs of another task", async () => {
+    /** Runs a cycle of 2 slots without completing its claims, and returns them with the levels that it counted. */
+    async function count() {
+      const stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0, levels: 0 }
+      const claims = await claimCycle(
+        testSchema.conn.query,
+        { ...W("w"), slots: 2, now: T(1) },
+        stats,
+      )
+      return [claims, stats.levels]
+    }
+    await add({ priority: 5, runAt: T(100) })
+    await add({ priority: 3, task: "u" })
+    expect(await count()).toEqual([[], 0])
+    await add({ priority: 2, queue: "q" })
+    const active = await claimQueued(testSchema.conn.query, { level: 2, ...W("other"), now: T(1) })
+    expect(active.kind).toBe("job")
+    await add({ priority: 2, queue: "q", now: T(0.5) })
+    expect(await count()).toEqual([[], 1])
   })
 
   test("a queue starts its jobs in their order whatever their priorities, at the level of its head", async () => {
@@ -844,7 +865,7 @@ describe("stress", () => {
     let plainRunning = 0
     let plainMax = 0
     let done = 0
-    const stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0 }
+    const stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0, levels: 0 }
     let cycles = 0
     let emptyCycles = 0
     // The seed fixes the sequence of delays but not which handler gets which: the claims of the workers interleave by timing.

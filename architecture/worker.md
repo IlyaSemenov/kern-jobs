@@ -15,7 +15,8 @@ A sleep is rounded up to a millisecond, since a timer may truncate its delay to 
 - `concurrency`: the [slots](#slots) of the worker, 1 by default, an integer from 1 to 2^31 − 1, the largest limit of a statement.
 - `id`: the name of the worker in the rows it claims and in the key of the lock that tells whether it runs, by default of its host, its process id, and a random suffix; [storable text](README.md#terms) that is not empty, which no other running worker of the [installation](README.md#terms) may have ([Leases](leases.md#jobs-of-an-ended-worker)).
 - `lease`: the lease in seconds of tasks without one, 60 by default, in the [range of a lease](producer.md#task-definitions).
-- `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, 1 by default; the [next run time](#slots) and a wake start a claim cycle sooner.
+- `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, in every state of the subscription; the [next run time](#slots) and a wake start a claim cycle sooner.
+  Without it, the worker takes the [poll intervals by the subscription](#poll-intervals-by-the-subscription), `defaultPollIntervals` of `worker/start.ts`.
 - `reaper`: `false`, or `interval`, 5 seconds by default, and `limit`, 100 jobs per batch by default, of the [reaper](#reaper).
 - `runHandler`: the wrapper of every handler of [Tasks](#tasks).
 - `onError`: the receiver of [errors](#errors).
@@ -96,15 +97,26 @@ The worker becomes ready once such a statement has returned and the heartbeat is
   A later read adds its check and drops none of the others, since it may no longer take their run times, such as the read of a notification of 50 jobs of other tasks due before them.
   A run time has one check, at the earliest of its reads: the time of a check counts from the answer, so reads of one run time give times apart by how long their answers took, which would start a cycle for each.
   A round with a cycle sleeps until the earliest check, at once when it has passed, or the poll interval without one; a round without a cycle, such as without a free slot, sleeps the poll interval and keeps the checks for the cycle of the next wake.
-  A read that fails is reported as an error of claiming and adds no check, and the cycle ends as one that did not fail.
+  The read takes the run times within the poll interval of the state of the subscription when the cycle starts; a change of the state during the cycle wakes the claim loop, whose next cycle reads by the new state.
+  A read that fails is reported as an error of claiming and adds no check, and the cycle ends as one that did not fail, except that its round sleeps at most the poll interval, as below.
   A wake ends the sleep sooner, and the spacing of notifications does not delay its end, so a delayed job, a retry after its backoff, and a debounced job that a cycle has read wake the worker at their run times with the notifications on or off.
   The poll interval bounds neither the delay from a run time nor from a commit to the start of a handler: both include the statements of the cycles and the wait for a connection of the pool and for the event loop, and the delay from a run time also the time that the transaction of an enqueue stays open after it.
 - Every source of a wake calls `wake` of the claim loop of `worker/loop.ts`, and none runs a cycle of its own, while the end of the sleep that a round returned or of the poll interval starts the next round without `wake`; a round of a worker without a free slot or a healthy heartbeat sends no claim statement, whatever woke it.
 
+### Poll intervals by the subscription
+
+A worker started without `pollInterval` takes a poll interval of 1 second and a listening poll interval of 30 seconds, the options `pollInterval` and `listeningPollInterval` of the runtime; a worker with `pollInterval` takes it as both ([decision](../decisions/worker/poll-interval-by-subscription.md)).
+
+- The claim loop sleeps the listening poll interval while the [subscription](notifications.md#subscription-of-a-worker) is in effect: from each `onListening` of the driver until its next error.
+  Before the first one, without a subscription, such as with the notifications off or on a driver that cannot listen, and after an error, it sleeps the poll interval.
+- An error of the subscription in effect wakes the claim loop, which ends a sleep of the listening poll interval, and the next round sleeps the poll interval; the errors that follow until the next `onListening`, such as of failed reconnections, wake nothing.
+- A round whose claim statements failed, also only its read of the next run time, and one whose cycle found a ready level and ended with free slots, sleeps at most the poll interval also while the subscription is in effect, since no notification tells when such a job becomes claimable, such as the next job of a queue whose active job another worker settles, nor announces again a job due later whose notification started the cycle.
+  The peek tells neither which ready jobs a cycle could not claim nor whether it claimed them all, so a cycle that claimed every ready job of its levels with slots left also sleeps the poll interval; `levels` of `ClaimCycleStats` of `worker/db/claim.ts` counts the levels that a cycle found.
+
 ## Claiming
 
 - The worker claims only while its heartbeat is healthy: the latest heartbeat succeeded, so its session held the lock of the id then, and none has been in flight for longer than the heartbeat interval.
-  It checks this again before each statement of a cycle after the first and ends the cycle when the heartbeat fails or the worker stops.
+  It checks this again before each statement of a cycle after the first and ends the cycle when the heartbeat fails or the worker stops; a cycle that the heartbeat ends, such as before its read of the next run time, is followed by one when the heartbeat recovers.
 - Its first claim cycle with a healthy heartbeat first returns the active jobs of its id in the session of the heartbeat, in batches of 100: a batch that returns a row is followed by another, which tries again the rows whose keys a producer held, and a batch that returns none ends the return ([Leases](leases.md#jobs-of-an-ended-worker)); then it checks the stop and the heartbeat again before it claims.
   A cycle whose return fails is reported as a failed claim cycle, and the next one returns them again.
 - A claim cycle fills the free slots, from the highest priority of ready jobs down, and each claim starts its handler as soon as its statement returns ([Claiming](claiming.md#claim-cycle)), unless:
@@ -232,6 +244,7 @@ The events are not public: an application observes the worker through `onError`,
 - A claim statement in flight when `stop` gives up may still commit its claims; their jobs spend an attempt and return after their leases.
 - An ordinary error that a handler throws after the abort `stop` counts as an interruption, also when it is a real failure: it is not reported, and the job runs again without spending its attempt, on every stop that interrupts it before it gives up, beyond `maxAttempts`.
 - After a claim statement whose connection broke, the server may have committed the claim; the job spends an attempt and returns after its lease.
+- Without `pollInterval`, a worker that listens and has found a due job of its tasks that it cannot claim, such as behind the active job of a queue that runs for hours, checks every second until it claims it or finds none.
 
 ## Open questions
 

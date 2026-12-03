@@ -18,14 +18,16 @@ A job delayed by less can start up to the interval after its run time.
 
 ## Notifications
 
-To have idle workers start a job as soon as its enqueue commits, turn on notifications where you call `migrateJobs`:
+To have idle workers start a job as soon as its enqueue commits and query the database less often, turn on notifications where you call `migrateJobs`:
 
 ```ts [src/migrate.ts]
 await migrateJobs(postgresJsDriver(sql), { notifications: true })
 ```
 
 This covers jobs that `createJobs` and the [SQL functions](../tasks/enqueue#enqueueing-from-sql) enqueue, from any service that writes to the schema.
-A job delayed by less than the poll interval then also starts at its run time, as one delayed by more does.
+A job delayed by less than the poll interval then also starts at its run time.
+
+Without `pollInterval`, a worker that listens for notifications checks for jobs every 30 seconds rather than every second.
 
 The workers need no option: each checks at its start whether the schema has notifications on, and listens if its [driver can](../database-clients#connections-of-a-worker).
 
@@ -34,11 +36,14 @@ The workers need no option: each checks at its start whether the schema has noti
 These jobs can still wait for the poll with notifications on:
 
 - A job enqueued while the worker has lost its listening connection.
-  The worker reports the loss to [`onError`](../operations/monitoring#report-errors) with the source `listen`, and looks for jobs as soon as it listens again.
+  The worker reports the loss to [`onError`](../operations/monitoring#report-errors) with the source `listen`, and from then on finds such jobs within about a second.
 - The next job of a [queue](../tasks/queues) when the worker that finished the previous one does not take it, such as a worker that is stopping.
+  Another idle worker that runs its task starts it within about a second after the previous one ends.
 - A delayed job or a retry when many jobs of other tasks are due before it or at the same time.
+  It can start up to 30 seconds after its run time.
 
-Choose `pollInterval` by how long these jobs may wait.
+These times are for workers without `pollInterval`.
+With `pollInterval`, each of these jobs can wait up to that interval instead, so choose it by how long they may wait.
 
 ### Turn notifications on or off
 
@@ -52,6 +57,7 @@ To change the setting:
 2. After the transaction commits, restart the workers.
    You can restart them one at a time.
    A worker keeps the setting it saw at its start until it restarts.
+   Until then, after you turn the notifications off, a worker without `pollInterval` can take up to 30 seconds to start a new job.
 
 Change the setting in one deploy at a time: calls that run at once with different values can leave either value in effect.
 

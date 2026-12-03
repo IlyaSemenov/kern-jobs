@@ -70,8 +70,8 @@ export interface WorkerOptions {
   /** Lease in seconds of the jobs of tasks without a `lease` of their own; 60 by default. */
   lease?: number | undefined
   /**
-   * Seconds between the checks for jobs to run while the worker has free slots; 1 by default.
-   * A job delayed by more than this interval, or a retry, starts at its run time, unless many jobs of other tasks are due before it.
+   * Seconds between the checks for jobs to run while the worker has free slots; 1 by default, and up to 30 while the worker listens to the notifications that `migrateJobs` turned on.
+   * A job delayed by more than this interval, or a retry, starts at its run time, unless many jobs of other tasks are due before it or at the same time.
    * In a schema whose notifications `migrateJobs` turned on, a job that commits can wake an idle worker before its next poll, and the poll finds the jobs that no notification announces in time.
    */
   pollInterval?: number | undefined
@@ -89,6 +89,9 @@ export interface WorkerOptions {
    */
   onError?: ((error: unknown, info: WorkerErrorInfo) => void) | undefined
 }
+
+/** Poll intervals of the runtime of a worker without `pollInterval`: a second, and 30 seconds while the worker listens, since notifications then wake it. */
+export const defaultPollIntervals = { pollInterval: 1, listeningPollInterval: 30 } as const
 
 /** Checks an option that a loop of the worker takes as its interval. */
 function checkInterval(name: string, value: unknown): asserts value is number {
@@ -192,7 +195,7 @@ export function startWorker(driver: Driver, options: WorkerOptions): Worker {
     concurrency = 1,
     id = `${hostname()}:${process.pid}:${Math.random().toString(36).slice(2, 6)}`,
     lease = 60,
-    pollInterval = 1,
+    pollInterval,
     reaper = {},
     onError = logError,
     runHandler,
@@ -214,7 +217,7 @@ export function startWorker(driver: Driver, options: WorkerOptions): Worker {
     throw new TypeError(`id must be a string that is not empty and has ${storableTextRule}`)
   }
   if (!isLease(lease)) throw new RangeError(`lease must be ${leaseRange}, got ${String(lease)}`)
-  checkInterval("pollInterval", pollInterval)
+  if (pollInterval !== undefined) checkInterval("pollInterval", pollInterval)
   if (reaper !== false && (typeof reaper !== "object" || reaper === null)) {
     throw new TypeError("reaper must be false or an options object")
   }
@@ -231,7 +234,7 @@ export function startWorker(driver: Driver, options: WorkerOptions): Worker {
     concurrency,
     id,
     lease,
-    pollInterval,
+    ...(pollInterval === undefined ? defaultPollIntervals : { pollInterval }),
     reaper: reaper && { interval, limit },
     checkSchema: database => checkJobSchema(database, schemaName),
     onEvent(event) {

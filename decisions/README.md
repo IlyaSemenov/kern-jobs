@@ -110,6 +110,7 @@ Measurements come from one machine without network, so they compare designs rath
 ## Worker
 
 - [A later signal forces the stop only once 2 seconds have passed since the first](worker/signal-window.md): a doubled Ctrl+C joins the stop, also during the cleanup of the application.
+- [The default poll interval follows the subscription](worker/poll-interval-by-subscription.md): 30 seconds while the worker listens and a second otherwise, rather than by the setting of the installation, and a check a second later after a cycle that left ready jobs, rather than a notification when a queued job ends.
 
 ## Testing
 

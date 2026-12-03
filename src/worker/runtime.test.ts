@@ -1,4 +1,4 @@
-// Worker runtime: the drivers it runs on, a failed release of a connection, the check of its schema before it claims and reaps, its state and readiness, slots taken until settlement, the notifications that wake it between its polls and its subscription to them, a long settlement beside the heartbeat of other jobs, zombies of reclaimed jobs, lease origins of claims, heartbeats one at a time, claiming only with a working heartbeat, aborts of lost and unconfirmed leases, the jobs of a previous worker of an id and a worker whose id a running one holds, retries, terminal and unprintable errors, partial failures of batches, and stopping.
+// Worker runtime: the drivers it runs on, a failed release of a connection, the check of its schema before it claims and reaps, its state and readiness, slots taken until settlement, the notifications that wake it between its polls, its subscription to them, and its poll intervals by the state of the subscription, a long settlement beside the heartbeat of other jobs, zombies of reclaimed jobs, lease origins of claims, heartbeats one at a time, claiming only with a working heartbeat, aborts of lost and unconfirmed leases, the jobs of a previous worker of an id and a worker whose id a running one holds, retries, terminal and unprintable errors, partial failures of batches, and stopping.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import * as timers from "node:timers/promises"
@@ -43,6 +43,7 @@ import { type Proxy, proxyTo } from "./faults/proxy"
 import { HandlerAbort } from "./heartbeat"
 import { notificationChannel } from "./notifications"
 import type { RuntimeOptions, WorkerTask } from "./runtime"
+import { defaultPollIntervals } from "./start"
 import {
   createAcquireOnlyDriver,
   type EventLog,
@@ -51,7 +52,6 @@ import {
   startTestWorker,
   stopTestWorkers,
   terminateBackends,
-  terminateListener,
   testTimings,
   watchDriver,
 } from "./test-harness"
@@ -857,15 +857,196 @@ describe("notifications", () => {
   })
 
   test("after the loss of the listening connection, the worker reports it, listens again, and starts a job that committed meanwhile", async () => {
-    const applicationName = `listener ${testSchema.name}`
-    const { log } = await startNotifiedWorker({
-      driver: testSchema.createDriver({ applicationName }),
+    const { proxy, url } = await proxyTo(databaseUrl())
+    proxies.push(proxy)
+    const listener = createTestDriver(url, testSchema.name, { max: 1 })
+    try {
+      const { log, watched } = await startNotifiedWorker({
+        listen: (channel, handlers) => listener.listen(channel, handlers),
+      })
+      // The listener reconnects only after the job commits, which the cycle of the loss cannot claim.
+      proxy.refuse = true
+      const sent = watched.peeks
+      proxy.cut()
+      await log.waitFor("listen-error")
+      await watched.cycleEnded(sent)
+      const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+      proxy.refuse = false
+      await log.waitFor("start", e => e.claim.id === job.id, 20_000)
+      const types = log.events.map(e => e.type).filter(type => /^(listening|start)$/.test(type))
+      expect(types).toEqual(["listening", "listening", "start"])
+    } finally {
+      await stopTestWorkers()
+      await listener.close()
+    }
+  }, 30_000)
+
+  describe("the poll interval while the worker listens", () => {
+    // The poll intervals of a worker without `pollInterval`.
+    const { pollInterval, listeningPollInterval } = defaultPollIntervals
+
+    test("an idle worker that listens checks at the listening poll interval", async () => {
+      const { watched } = await startNotifiedWorker({ pollInterval: 0.2, listeningPollInterval: 1 })
+      const peeks = watched.peeks
+      await sleep(2500)
+      expect(watched.peeks - peeks).toBeGreaterThanOrEqual(2)
+      expect(watched.peeks - peeks).toBeLessThanOrEqual(3)
     })
-    await terminateListener(testSchema.conn, applicationName)
-    const job = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
-    await log.waitFor("start", e => e.claim.id === job.id, window)
-    const types = log.events.map(e => e.type).filter(type => /^(listen|start$)/.test(type))
-    expect(types).toEqual(["listening", "listen-error", "listening", "start"])
+
+    test.each([
+      ["without a job", false],
+      ["beside due jobs of another task only", false],
+      ["with a due job behind the active job of its queue", true],
+    ] as const)(
+      "an idle worker %s checks again at the listening poll interval, or at the poll interval while a due job of its tasks waits",
+      async (name, recheck) => {
+        if (name === "beside due jobs of another task only") {
+          await enqueueMany(testSchema.conn, testSchema.table, { task: "u", jobs: [{}, {}] })
+        } else if (name === "with a due job behind the active job of its queue") {
+          await enqueue(testSchema.conn, testSchema.table, { task: "t", queue: "q" })
+          await enqueue(testSchema.conn, testSchema.table, { task: "t", queue: "q" })
+          const active = await claimQueued(testSchema.conn.query, {
+            level: 0,
+            worker: "other",
+            tasks: ["t"],
+          })
+          expect(active.kind).toBe("job")
+        }
+        const { watched } = await startNotifiedWorker({ pollInterval: 0.3, listeningPollInterval })
+        const peeks = watched.peeks
+        await sleep(1000)
+        if (recheck) expect(watched.peeks - peeks).toBeGreaterThanOrEqual(2)
+        else expect(watched.peeks).toBe(peeks)
+      },
+    )
+
+    test("a worker checks at the poll interval until its subscription takes effect", async () => {
+      const { worker, watched } = await startNotifiedWorker({
+        pollInterval: 0.3,
+        listeningPollInterval,
+        // A subscription that never takes effect.
+        listen: () => ({ close() {}, [Symbol.dispose]() {} }),
+        idle: false,
+      })
+      await worker.ready
+      const peeks = watched.peeks
+      await sleep(1000)
+      expect(watched.peeks - peeks).toBeGreaterThanOrEqual(2)
+    })
+
+    test("the loss of the subscription ends the sleep at once, the errors that follow start no claim cycle, and the worker checks at the poll interval until the subscription takes effect again", async () => {
+      const { log, watched } = await startNotifiedWorker({ pollInterval, listeningPollInterval })
+      const lost = new Error("the listening connection was lost")
+      let sent = watched.peeks
+      const lostAt = Date.now()
+      watched.handlers!.onError!(lost)
+      await watched.cycleEnded(sent)
+      expect(Date.now() - lostAt).toBeLessThan(500)
+      sent = watched.peeks
+      const polledAt = Date.now()
+      for (let i = 0; i < 5; i++) {
+        watched.handlers!.onError!(new Error("the reconnection failed"))
+        await sleep(50)
+      }
+      expect(watched.peeks).toBe(sent)
+      await watched.cycleEnded(sent)
+      expect(Date.now() - polledAt).toBeGreaterThanOrEqual(pollInterval * 1000 - 100)
+      expect(Date.now() - polledAt).toBeLessThan(pollInterval * 2000)
+      sent = watched.peeks
+      watched.handlers!.onListening!()
+      await watched.cycleEnded(sent)
+      const peeks = watched.peeks
+      await sleep(pollInterval * 1500)
+      expect(watched.peeks).toBe(peeks)
+      expect(log.all("listen-error").length).toBe(6)
+    })
+
+    test("a job that commits while the reconnection is refused starts at the poll interval, and once the worker listens again, a job starts at its notification", async () => {
+      const { proxy, url } = await proxyTo(databaseUrl())
+      proxies.push(proxy)
+      const listener = createTestDriver(url, testSchema.name, { max: 1 })
+      // Records the peeks sent when the subscription takes effect again, before the cycle that it starts.
+      let onListening = () => {}
+      try {
+        const { worker, log, watched } = await startNotifiedWorker({
+          pollInterval,
+          listeningPollInterval,
+          listen: (channel, handlers) =>
+            listener.listen(channel, {
+              ...handlers,
+              onListening() {
+                handlers.onListening?.()
+                onListening()
+              },
+            }),
+        })
+        let listenedPeeks = 0
+        onListening = () => {
+          listenedPeeks = watched.peeks
+        }
+        proxy.refuse = true
+        const sent = watched.peeks
+        proxy.cut()
+        await log.waitFor("listen-error")
+        // The cycle of the loss has ended, so the next one is of the poll.
+        await watched.cycleEnded(sent)
+        const committedAt = Date.now()
+        const missed = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+        await log.waitFor("start", e => e.claim.id === missed.id, window)
+        expect(Date.now() - committedAt).toBeLessThan(pollInterval * 2000)
+        // A failed reconnection, after the error of the loss.
+        await log.waitFor("listen-error", () => log.all("listen-error").length >= 2, window)
+        // The freed slot wakes no cycle after the subscription takes effect.
+        await log.waitFor("settled", e => e.claim.id === missed.id)
+        proxy.refuse = false
+        await log.waitFor("listening", () => log.all("listening").length >= 2, 20_000)
+        // The cycle of the subscription has ended, so only the notification starts the next one.
+        await watched.cycleEnded(listenedPeeks)
+        const notifiedPeeks = watched.peeks
+        const notified = await enqueue(testSchema.conn, testSchema.table, { task: "t" })
+        await log.waitFor("settled", e => e.claim.id === notified.id, window)
+        // The cycle of the notification fills the slot and reads no run time; the cycle of the freed slot follows the settlement.
+        await watched.cycleEnded(notifiedPeeks + 1)
+        const peeks = watched.peeks
+        await sleep(pollInterval * 1500)
+        expect(watched.peeks).toBe(peeks)
+        await worker.stop()
+      } finally {
+        await stopTestWorkers()
+        await listener.close()
+      }
+    }, 30_000)
+
+    test("a worker that listens reads the run times within the listening poll interval, so a job due later than the poll interval starts at its run time", async () => {
+      const { log, watched } = await startNotifiedWorker({ pollInterval, listeningPollInterval })
+      const due = await enqueueDue(pollInterval * 3)
+      await watched.received(testSchema.name)
+      await expectStartAtRunTime(log, due)
+    })
+
+    test("a failed read of the next run time is followed by a check at the poll interval, so a job whose notification started the cycle starts at its run time", async () => {
+      const nextDueLabel = `/* ${toStatementLabel("claim:next-due")} */`
+      let failing = false
+      const { log, watched } = await startNotifiedWorker({
+        pollInterval,
+        listeningPollInterval,
+        driver: {
+          ...testSchema.driver,
+          execute(statement) {
+            if (failing && statement.text.startsWith(nextDueLabel)) {
+              failing = false
+              return Promise.reject(new Error("the read failed"))
+            }
+            return testSchema.driver.execute(statement)
+          },
+        },
+      })
+      failing = true
+      const due = await enqueueDue(pollInterval * 3)
+      await watched.received(testSchema.name)
+      await log.waitFor("claim-error")
+      await expectStartAtRunTime(log, due)
+    })
   })
 
   test("a worker whose driver cannot listen polls without an error, and a failure of its subscription is reported while it polls", async () => {
@@ -1001,6 +1182,45 @@ describe("heartbeat", () => {
     proxy.refuse = false
     await log.waitFor("start", e => e.claim.id === queued.id)
     expect(claimed).toBe(0)
+  })
+
+  test("a claim cycle that the heartbeat ends before its read of the next run time is followed by one once the heartbeat recovers, so a job due later starts at its run time", async () => {
+    const due = await enqueueDue(3)
+    const { proxy, source } = await proxiedHeartbeat()
+    const peeked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<void>()
+    openAll.push(answer.resolve)
+    let held = false
+    const log = recordEvents()
+    startTestWorker(testSchema, {
+      driver: {
+        ...testSchema.driver,
+        async execute(statement) {
+          const result = await testSchema.driver.execute(statement)
+          if (!held && statement.text.startsWith(`/* ${toStatementLabel("claim:peek")} */`)) {
+            held = true
+            peeked.resolve()
+            await answer.promise
+          }
+          return result
+        },
+      },
+      heartbeatSource: source,
+      // Far beyond the run time, so that only the recovery of the heartbeat starts the next cycle in time.
+      pollInterval: 30,
+      tasks: { t: { handler: () => {} } },
+      onEvent: log.onEvent,
+    })
+    // The peek finds no ready job, and the heartbeat fails before the cycle reads the next run time.
+    await peeked.promise
+    proxy.refuse = true
+    proxy.cut()
+    await log.waitFor("heartbeat-error")
+    answer.resolve()
+    // The promise chain of the peek settles, and the cycle ends, before the next macrotask.
+    await timers.setImmediate()
+    proxy.refuse = false
+    await expectStartAtRunTime(log, due)
   })
 
   test("heartbeats run one at a time", async () => {

@@ -256,22 +256,6 @@ export function watchDriver(base: Driver, o: { listen?: Driver["listen"] } = {})
   return watched
 }
 
-/**
- * Terminates the backend of the listening connection of a pool with an `application_name`, and resolves once it has exited.
- * It finds the backend by its latest statement, a `LISTEN`, since the listening connection of a driver runs no other.
- */
-export async function terminateListener(
-  observer: StatementExecutor,
-  applicationName: string,
-): Promise<void> {
-  const terminated = await queryOn(observer)`
-    select count(*) filter (where pg_terminate_backend(pid, 5000))::int from pg_stat_activity
-    where application_name = ${applicationName} and query ~* '^listen ' and pid <> pg_backend_pid()`.get(
-    t.integer,
-  )
-  if (terminated !== 1) throw new Error(`terminated ${terminated} listening backends, not one`)
-}
-
 /** Terminates the backends of the connections with an `application_name`; returns how many it terminated. */
 export async function terminateBackends(
   observer: StatementExecutor,

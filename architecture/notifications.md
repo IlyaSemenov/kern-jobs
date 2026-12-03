@@ -59,6 +59,7 @@ Once the check of its schema passes and tells that the jobs notify, a worker tha
   The driver tries again after an error that it reports, and the worker does not call `listen` again after one that it throws.
 - The driver owns the listening connection and its reconnection; the worker never closes the driver.
 - Each time the subscription takes effect, after its first `LISTEN` and after a reconnection, the worker reports `listening` and wakes its claim loop at once, which finds the jobs that committed before the subscription or while its connection was lost.
+- While the subscription is in effect, the claim loop sleeps the listening poll interval, and an error of the subscription in effect wakes it ([Worker](worker.md#poll-intervals-by-the-subscription)).
 - A notification whose payload is the schema of the worker wakes the claim loop by the [spacing](#spacing).
 - When `stop` begins, also one that is forced, the worker closes the subscription within the call and cancels the wake that the spacing has set.
 - A worker without tasks, a worker of an installation that has the notifications off, and a runtime without a check of its schema do not subscribe.
@@ -95,9 +96,9 @@ The poll finds these:
 
 - The next job of a queue whose active job ends, when the worker that ran it does not claim it, such as one that implements another set of tasks or stops: a complete sends no notification.
 - A due job that a producer held locked while a cycle passed it, when the producer leaves it due without moving it earlier, such as by `keep`.
-- The notifications sent while the listening connection is lost, until the subscription listens again and wakes the worker.
-- The jobs of an installation whose notifications were turned on while a worker ran, until that worker restarts.
-- A job due later behind 50 run times of other tasks of its priority and class, due before it or at the same time, which the [read of the next run time](claiming.md#next-run-time) does not take.
+- The notifications sent while the listening connection is lost, until the subscription listens again and wakes the worker; without `pollInterval`, a worker polls every 30 seconds until its driver reports the loss, such as of a connection that the network dropped without closing it.
+- The jobs of an installation whose notifications were turned on while a worker ran, until that worker restarts, and of one whose notifications were turned off while a worker listened, which without `pollInterval` polls every 30 seconds until it restarts.
+- A job due later behind 50 run times of other tasks of its priority and class, due before it or at the same time, which the [read of the next run time](claiming.md#next-run-time) does not take; without `pollInterval`, it waits up to 30 seconds between the polls of a worker that listens.
 
 Other limitations:
 
@@ -110,9 +111,9 @@ Other limitations:
 - `sql/job-notifications.test.ts` checks which writes send a notification, on the schema of the history, by a subscription of its own: `recordNotifications` of `test-harness/notifications.ts` tells that a write sent none by a notification that it sends after the write and waits for, since notifications arrive in the order of their commits.
   On a private cluster with `max_prepared_transactions`, it checks that a transaction that enqueued can be prepared and committed after the notifications were turned off, and cannot be prepared while they are on.
 - `migration/migrate.test.ts` checks the setting, and `worker/notifications.test.ts` the spacing.
-- `worker/runtime.test.ts` checks the subscription and the wakes on a driver that `watchDriver` of `worker/test-harness.ts` wraps, with a poll interval of 30 seconds, which tells a wake of a notification or of a run time from the poll.
+- `worker/runtime.test.ts` checks the subscription and the wakes on a driver that `watchDriver` of `worker/test-harness.ts` wraps, with a poll interval of 30 seconds, which tells a wake of a notification or of a run time from the poll, and the poll intervals by the subscription, also through a proxy that refuses the reconnection of the listening connection.
 - `worker/faults/restart.test.ts` checks that a worker listens again after a restart of the server, and that a job that commits while it is idle then starts long before its poll.
-- `tests/worker.test.ts` checks through the public API, on each driver, that a job that commits starts long before the poll, also on a worker of a role that cannot alter the job table.
+- `tests/worker.test.ts` checks through the public API, on each driver, that a job that commits starts long before the poll, also on a worker of a role that cannot alter the job table, and the peeks of idle workers without `pollInterval`, the next job of a queue that another worker ran, and a delayed job, while they listen.
 - `worker/notifications.bench.ts` measures the delay of dispatch, the claim cycles of idle workers by the spacing, and the commits a second of producers with the triggers disabled and enabled.
 
 ## Open questions

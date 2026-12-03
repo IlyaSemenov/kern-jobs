@@ -1,4 +1,4 @@
-// Workers through the public API on the drivers that the documentation connects: jobs that `createJobs` enqueued run with their payloads and metadata, the errors of handlers decide their retries and reach `onError`, a batch retries only the items that its handler reports as failed and fails for good with them, a job that failed for good runs again after `jobs.retry`, a job taken too late to keep its lease fails without running, `stop` aborts the signal of a running handler, whose job returns without spending its attempt, and with the notifications that `migrateJobs` turned on, a job that commits starts long before the next poll, also on a worker of a role that cannot alter the job table.
+// Workers through the public API on the drivers that the documentation connects: jobs that `createJobs` enqueued run with their payloads and metadata, the errors of handlers decide their retries and reach `onError`, a batch retries only the items that its handler reports as failed and fails for good with them, a job that failed for good runs again after `jobs.retry`, a job taken too late to keep its lease fails without running, `stop` aborts the signal of a running handler, whose job returns without spending its attempt, and with the notifications that `migrateJobs` turned on, a job that commits starts long before the next poll, also on a worker of a role that cannot alter the job table, and how often an idle worker without `pollInterval` checks for jobs.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -50,7 +50,7 @@ const drivers: [string, (role?: string) => Driver][] = [
 ]
 
 /**
- * Wraps the driver of a worker so that a test counts the peeks that start its claim cycles, and waits until the worker listens for notifications and sleeps.
+ * Wraps the driver of a worker so that a test counts the peeks that start its claim cycles, sees the parameters of its latest read of the next run time, and waits until the worker listens for notifications and sleeps.
  */
 function watchWorkerDriver(driver: Driver) {
   // The peeks sent before the latest read of the next run time that the pool answered.
@@ -64,6 +64,8 @@ function watchWorkerDriver(driver: Driver) {
   const watched = {
     /** Number of peeks that the worker sent. */
     peeks: 0,
+    /** Parameters of the latest read of the next run time that the worker sent, among them its horizon in seconds, the longest sleep of the worker. */
+    nextDueParameters: [] as readonly unknown[],
     /**
      * Resolves once the worker listens and sleeps, so that the next claim cycle before its poll is one that a notification starts.
      * It keeps the first `onListening` of the driver from the worker until the worker is ready, so that the cycles of its start have ended, then passes it, which starts one cycle, and waits for the end of that cycle, whose peek finds no job, by its read of the next run time.
@@ -88,6 +90,7 @@ function watchWorkerDriver(driver: Driver) {
         const isPeek = statement.text.startsWith("/* kern-jobs:claim:peek */")
         const isNextDue = statement.text.startsWith("/* kern-jobs:claim:next-due */")
         if (isPeek) watched.peeks++
+        if (isNextDue) watched.nextDueParameters = statement.parameters
         const peeks = watched.peeks
         try {
           return await driver.execute(statement)
@@ -543,6 +546,126 @@ for (const [name, createDriver] of drivers) {
           await restricted.close()
           await testSchema.pool.query(`drop owned by ${role}; drop role ${role}`)
         }
+      }, 20_000)
+    })
+
+    describe("without pollInterval", () => {
+      /** Milliseconds during which the tests count the peeks of an idle worker. */
+      const span = 2500
+      /** Time in milliseconds within which a job must start that a worker checking every second finds, far below the 30 seconds of a worker that listens. */
+      const window = 3000
+
+      /**
+       * Starts a worker of `syncAccount` without `pollInterval`, or with the given one, on a watched driver.
+       * `waitForStart` resolves to the time at which the handler of its first job starts, or to `Infinity` once `timeout` milliseconds have passed since its call.
+       */
+      function startDefaultWorker(o: { pollInterval?: number } = {}) {
+        const watched = watchWorkerDriver(driver)
+        const started = Promise.withResolvers<number>()
+        const reports: [unknown, WorkerErrorInfo][] = []
+        const defaultWorker = startWorker(watched.driver, {
+          manifest: defineManifest({
+            tasks: [syncAccount.implement(() => started.resolve(Date.now()))],
+          }),
+          schemaName: testSchema.name,
+          pollInterval: o.pollInterval,
+          onError: (error, info) => reports.push([error, info]),
+        })
+        return {
+          worker: defaultWorker,
+          watched,
+          reports,
+          waitForStart: (timeout = window) =>
+            Promise.race([started.promise, sleep(timeout).then(() => Infinity)]),
+        }
+      }
+
+      /** Returns the peeks that each watched worker sends during the span. */
+      async function countPeeks(...watched: { peeks: number }[]): Promise<number[]> {
+        const before = watched.map(w => w.peeks)
+        await sleep(span)
+        return watched.map((w, i) => w.peeks - before[i]!)
+      }
+
+      test("an idle worker checks every second with the notifications off, and every 30 seconds while it listens, unless pollInterval is given", async () => {
+        const polling = startDefaultWorker()
+        try {
+          await polling.worker.ready
+          const [peeks] = await countPeeks(polling.watched)
+          expect(peeks).toBeGreaterThanOrEqual(2)
+          expect(peeks).toBeLessThanOrEqual(3)
+          expect(polling.watched.nextDueParameters).toContain("1")
+        } finally {
+          await polling.worker.stop()
+        }
+
+        await migrateJobs(driver, { schemaName: testSchema.name, notifications: true })
+        const listening = startDefaultWorker()
+        const explicit = startDefaultWorker({ pollInterval: 0.5 })
+        try {
+          await Promise.all([
+            listening.watched.idle(listening.worker),
+            explicit.watched.idle(explicit.worker),
+          ])
+          const [idle, given] = await countPeeks(listening.watched, explicit.watched)
+          expect(idle).toBe(0)
+          expect(given).toBeGreaterThanOrEqual(3)
+          expect(given).toBeLessThanOrEqual(5)
+          // The span is too short to tell a poll every 30 seconds from a longer one.
+          expect(listening.watched.nextDueParameters).toContain("30")
+          expect(explicit.watched.nextDueParameters).toContain("0.5")
+          expect([listening.reports, explicit.reports]).toEqual([[], []])
+        } finally {
+          await Promise.all([listening.worker.stop(), explicit.worker.stop()])
+        }
+      }, 20_000)
+
+      test("a worker that has seen the next job of a queue wait for the active job of another worker starts it about a second after that job ends, with no notification", async () => {
+        await migrateJobs(driver, { schemaName: testSchema.name, notifications: true })
+        const jobs = createTestJobs()
+        const ran = Promise.withResolvers<void>()
+        const held = Promise.withResolvers<void>()
+        await jobs.enqueue(importFeed, { feedId: "1" }, { queue: "account:1" })
+        await jobs.enqueue(syncAccount, { accountId: "1" }, { queue: "account:1" })
+        const holder = startWorker(driver, {
+          manifest: defineManifest({
+            tasks: [
+              importFeed.implement(async () => {
+                ran.resolve()
+                await held.promise
+              }),
+            ],
+          }),
+          schemaName: testSchema.name,
+        })
+        try {
+          await ran.promise
+          const waiting = startDefaultWorker()
+          worker = waiting.worker
+          // The cycle of the subscription has found the next job due and its queue busy.
+          await waiting.watched.idle(waiting.worker)
+          held.resolve()
+          await holder.stop()
+          const endedAt = Date.now()
+          expect((await waiting.waitForStart()) - endedAt).toBeLessThan(window)
+          await waiting.worker.stop()
+          expect([await jobRows(), waiting.reports]).toEqual([[], []])
+        } finally {
+          held.resolve()
+          await holder.stop()
+        }
+      }, 20_000)
+
+      test("a delayed job starts at its run time while the worker listens", async () => {
+        await migrateJobs(driver, { schemaName: testSchema.name, notifications: true })
+        const listening = startDefaultWorker()
+        worker = listening.worker
+        await listening.watched.idle(listening.worker)
+        const enqueuedAt = Date.now()
+        await createTestJobs().enqueue(syncAccount, { accountId: "1" }, { delay: 3 })
+        const delay = (await listening.waitForStart(3000 + window)) - enqueuedAt
+        expect(delay).toBeGreaterThanOrEqual(2900)
+        expect(delay).toBeLessThan(4500)
       }, 20_000)
     })
   })

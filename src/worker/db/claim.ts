@@ -370,6 +370,8 @@ export async function peekNextDue(
 export interface ClaimCycleStats {
   uniqueViolations: number
   busy: number
+  /** Levels that peeks found, at which a cycle claimed what it could. */
+  levels: number
 }
 
 /** Claim state of one priority level of a worker that persists across cycles. */
@@ -438,7 +440,7 @@ export interface ClaimCycleOptions extends ClaimOptions {
 export async function claimCycle(
   query: DbSqlQueryTemplate,
   o: ClaimCycleOptions,
-  stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0 },
+  stats: ClaimCycleStats = { uniqueViolations: 0, busy: 0, levels: 0 },
   state: ClaimState = createClaimState(),
 ): Promise<Claim[]> {
   const result: Claim[] = []
@@ -475,6 +477,7 @@ export async function claimCycle(
       break
     }
     dropPassedLevels(state, below, level)
+    stats.levels++
     let levelState = state.get(level)
     if (!levelState) {
       levelState = { plainFirst: true, cursor: null }

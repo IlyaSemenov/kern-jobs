@@ -1,5 +1,5 @@
 // Runtime of a worker: checks its schema, returns the jobs of a previous worker of its id, claims jobs of its tasks into free slots, runs their handlers under kept leases, settles them, runs the reaper, and tells its readiness and state.
-// It claims at each poll interval, at the next run time of a pending job that a claim cycle read, and when a notification of its installation arrives.
+// It claims at each poll interval, which `listeningPollInterval` lengthens while it listens, at the next run time of a pending job that a claim cycle read, and when a notification of its installation arrives.
 // Claims and settlements use the pool of the worker; heartbeats use a connection of their own, and notifications the listening connection of the driver.
 
 import {
@@ -87,8 +87,16 @@ export interface RuntimeOptions {
   heartbeatInterval?: number | undefined
   /** Seconds before the end of an unconfirmed lease at which the handler is aborted; a sixth of the shortest lease when omitted. */
   abortMargin?: number | undefined
-  /** Longest sleep in seconds between claim cycles while slots are free; a cycle that saw a pending job of the tasks of the worker due sooner wakes at its run time. */
+  /**
+   * Longest sleep in seconds between claim cycles while slots are free; while the subscription to notifications is in effect, `listeningPollInterval` takes its place, except after the rounds that it names.
+   * A cycle that saw a pending job of the tasks of the worker due sooner wakes at its run time.
+   */
   pollInterval: number
+  /**
+   * Longest sleep in seconds between claim cycles while slots are free and the subscription to notifications is in effect, since a notification then wakes the worker; `pollInterval` when omitted.
+   * A round whose claim statements failed, also only its read of the next run time, or whose cycle found ready jobs of the tasks of the worker and ended with free slots, sleeps at most `pollInterval`, since a notification announces neither what keeps such a job from it, such as the active job of its queue that ends, nor again a job due later whose notification started the cycle.
+   */
+  listeningPollInterval?: number | undefined
   /** Seconds from the start of a claim cycle that a notification started and that claimed nothing, before which a notification starts no other cycle; `defaultNotificationSpacing` when omitted. */
   notificationSpacing?: number | undefined
   /** Recurring enqueues evaluated independently of free handler slots. */
@@ -186,13 +194,9 @@ function toWorkerLock(table: JobTable, id: string): { key: string; busyMessage: 
 /** Seconds of the spacing of the claim cycles that notifications start after one of them claimed nothing. */
 export const defaultNotificationSpacing = 0.05
 
-/** Returns the sleep in seconds of the claim loop at monotonic time `now` until the check at monotonic time `checkAt`, or `undefined` for the poll interval without one: zero for a check that has passed, and otherwise at most the poll interval. */
-function toIdleSleep(
-  checkAt: number | undefined,
-  now: number,
-  pollInterval: number,
-): number | undefined {
-  if (checkAt === undefined) return undefined
+/** Returns the sleep in seconds of the claim loop at monotonic time `now` until the check at monotonic time `checkAt`, or the poll interval without one: zero for a check that has passed, and otherwise at most the poll interval. */
+function toIdleSleep(checkAt: number | undefined, now: number, pollInterval: number): number {
+  if (checkAt === undefined) return pollInterval
   return Math.min(pollInterval, Math.max(0, (checkAt - now) / 1000))
 }
 
@@ -432,28 +436,42 @@ export function startRuntime(o: RuntimeOptions): Worker {
     spacing: o.notificationSpacing ?? defaultNotificationSpacing,
   })
   let subscription: ListenSubscription | undefined
+  // The subscription is in effect: the driver reported that it listens, and no error since.
+  let listening = false
+  /** Returns the poll interval of the claim loop by the state of the subscription. */
+  function toPollInterval() {
+    return listening ? (o.listeningPollInterval ?? o.pollInterval) : o.pollInterval
+  }
   /**
    * Subscribes the worker to the notifications of the jobs of its installation on the listening connection of its driver, which the driver keeps and reconnects.
    * A notification of its schema wakes the claim loop, and so does the subscription each time it takes effect, since jobs may have committed before it, or while its connection was lost.
    * A driver that cannot listen leaves the worker to its poll, as a failure of the subscription does, which is reported.
+   * The loss of the subscription in effect wakes the claim loop too, so that a sleep of the listening poll interval ends, and the next ones take the poll interval; the errors of the reconnections that follow wake nothing.
    */
   function startListening() {
     if (stopping || taskNames.length === 0) return
     try {
-      const listening = o.driver.listen(notificationChannel, {
+      const newSubscription = o.driver.listen(notificationChannel, {
         onNotification(payload) {
           // The channel is shared by the installations of the database.
           if (payload === o.table.schemaName) notificationWake.notify()
         },
         onListening() {
+          listening = true
           emit({ type: "listening" })
           claimLoop.wake()
         },
-        onError: error => emit({ type: "listen-error", error }),
+        onError(error) {
+          // The driver reports no error while its subscription stays in effect, other than of these handlers, which throw none.
+          const wasListening = listening
+          listening = false
+          emit({ type: "listen-error", error })
+          if (wasListening) claimLoop.wake()
+        },
       })
       // A handler that `listen` called, such as of an error that the application answers by a stop, may have stopped the worker before it returned.
-      if (stopping) listening.close()
-      else subscription = listening
+      if (stopping) newSubscription.close()
+      else subscription = newSubscription
     } catch (error) {
       if (!(error instanceof ListenNotSupportedError)) emit({ type: "listen-error", error })
     }
@@ -496,12 +514,14 @@ export function startRuntime(o: RuntimeOptions): Worker {
     at: number
   }
   /**
-   * Outcome of a round of the claim loop: whether it claimed a job, whether it ran a claim cycle, also one that failed, and the check at the next run time that its cycle read when it ended with free slots, or `null`.
+   * Outcome of a round of the claim loop: whether it claimed a job, whether it ran a claim cycle, also one that failed, the check at the next run time that its cycle read when it ended with free slots, or `null`, and whether the worker checks again within the poll interval also while it listens.
+   * It checks again when its claim statements failed, or when its cycle found ready jobs of its tasks and ended with free slots: the peek tells neither which of them the cycle could not claim nor whether it claimed them all, and a job that it could not claim, such as behind the active job of its queue, becomes claimable without a notification.
    */
   interface ClaimRoundOutcome {
     claimed: boolean
     cycled: boolean
     nextDue: DueCheck | null
+    recheck: boolean
   }
   /**
    * Checks at the run times that cycles read, in ascending order of their times, each until a cycle that starts at or after it, whose peek sees the jobs due by then.
@@ -521,7 +541,12 @@ export function startRuntime(o: RuntimeOptions): Worker {
     dueChecks.splice(index === -1 ? dueChecks.length : index, 0, check)
   }
   async function claimRound(): Promise<ClaimRoundOutcome> {
-    const outcome: ClaimRoundOutcome = { claimed: false, cycled: false, nextDue: null }
+    const outcome: ClaimRoundOutcome = {
+      claimed: false,
+      cycled: false,
+      nextDue: null,
+      recheck: false,
+    }
     if (!schemaChecked) {
       let check
       try {
@@ -553,7 +578,8 @@ export function startRuntime(o: RuntimeOptions): Worker {
         if (!poolProven) await database.query`select 1`.comment(toStatementLabel("worker:ping"))
       } else {
         outcome.cycled = true
-        await claimCycle(
+        const stats = { uniqueViolations: 0, busy: 0, levels: 0 }
+        const claims = await claimCycle(
           db.$queryOn(timedDriver),
           {
             worker: id,
@@ -567,7 +593,8 @@ export function startRuntime(o: RuntimeOptions): Worker {
               start(claim, sentAt)
             },
             nextDue: {
-              within: o.pollInterval,
+              // The sleep after the cycle is at most the poll interval of the state of the subscription.
+              within: toPollInterval(),
               onRead(next) {
                 // Counted from the answer, after the end of the read on the server, so the check is never before the run time.
                 if (next !== null) {
@@ -577,16 +604,27 @@ export function startRuntime(o: RuntimeOptions): Worker {
                   }
                 }
               },
-              onError: error => emit({ type: "claim-error", error }),
+              onError(error) {
+                emit({ type: "claim-error", error })
+                // No check at a run time that the read missed, such as of a job whose notification started this cycle.
+                outcome.recheck = true
+              },
             },
-            proceed: () => !stopping && heartbeat.healthy(),
+            proceed() {
+              if (stopping) return false
+              // A cycle that the heartbeat ends waits for its recovery, which wakes the loop, as a round that it keeps from claiming does.
+              waitingForHeartbeat = !heartbeat.healthy()
+              return !waitingForHeartbeat
+            },
           },
-          undefined,
+          stats,
           claimState,
         )
+        if (stats.levels > 0 && claims.length < free) outcome.recheck = true
       }
     } catch (error) {
       emit({ type: "claim-error", error })
+      outcome.recheck = true
       return outcome
     }
     poolProven = true
@@ -594,24 +632,33 @@ export function startRuntime(o: RuntimeOptions): Worker {
     becomeReady()
     return outcome
   }
-  // A round returns the sleep before the next one, or nothing for the poll interval; a wake, such as of a notification, ends the sleep sooner, and the spacing of notifications does not delay the end of the sleep.
+  // A round returns the sleep before the next one; a wake, such as of a notification, ends the sleep sooner, and the spacing of notifications does not delay the end of the sleep.
   const claimLoop: Loop = startLoop(
     async () => {
       if (stopping) return
       const startedAt = monotonicNow()
       // The round serves the notifications before it, whatever started it, and tells the wakes of the next ones whether it claimed.
       notificationWake.startCycle()
-      let outcome: ClaimRoundOutcome = { claimed: false, cycled: false, nextDue: null }
+      let outcome: ClaimRoundOutcome = {
+        claimed: false,
+        cycled: false,
+        nextDue: null,
+        recheck: false,
+      }
       try {
         outcome = await claimRound()
       } finally {
         notificationWake.endCycle(outcome.claimed)
       }
+      // The state of the subscription at the end of the round: a loss during the round has woken the loop, and the next round sleeps by it.
+      const pollInterval = outcome.recheck
+        ? Math.min(o.pollInterval, toPollInterval())
+        : toPollInterval()
       // A round without a cycle, such as without a free slot, sleeps the poll interval and keeps the check for the cycle that a wake starts, such as of a freed slot.
-      if (!outcome.cycled) return undefined
+      if (!outcome.cycled) return pollInterval
       while (dueChecks.length > 0 && dueChecks[0]!.at <= startedAt) dueChecks.shift()
       if (outcome.nextDue !== null) addDueCheck(outcome.nextDue)
-      return toIdleSleep(dueChecks[0]?.at, monotonicNow(), o.pollInterval)
+      return toIdleSleep(dueChecks[0]?.at, monotonicNow(), pollInterval)
     },
     { interval: o.pollInterval, onError: error => emit({ type: "claim-error", error }) },
   )

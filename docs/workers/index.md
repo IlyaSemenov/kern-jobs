@@ -61,7 +61,7 @@ Create the schema with [`migrateJobs`](../getting-started#create-the-schema) bef
 
 [Database Clients and Transactions](../database-clients) shows how to start a worker on node-postgres or kern-orm, and [how many connections](../database-clients#connections-of-a-worker) it needs.
 
-An idle worker starts a new job within about a second after its enqueue commits; [Polling and Notifications](./polling) shows how to start it at once.
+An idle worker starts a new job within about a second after its enqueue commits; [Polling and Notifications](./polling) shows how to start it in near real time and query the database less often.
 
 ## Run several jobs at once
 
