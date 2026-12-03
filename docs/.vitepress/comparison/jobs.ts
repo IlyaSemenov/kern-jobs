@@ -127,7 +127,7 @@ export const jobsMatrix = defineMatrix({
               href: "/tasks/enqueue#enqueueing-many-jobs",
             },
             graphile: {
-              status: "supported",
+              status: "preview",
               note: "`addJobs`, for jobs of several tasks, documented as experimental.",
               href: `${graphile}/website/docs/library/add-jobs.md?plain=1#L11-L46`,
             },
@@ -266,7 +266,7 @@ export const jobsMatrix = defineMatrix({
               href: `${graphileTasks}/src/wrappedTasks.ts#L9-L22`,
             },
             pgBoss: {
-              status: "supported",
+              status: "limited",
               note: "The options of a queue, such as `retryLimit` and `expireInSeconds`, without a default priority or delay.",
               href: `${pgBoss}/docs/api/queues.md?plain=1#L60-L160`,
             },
@@ -328,8 +328,8 @@ export const jobsMatrix = defineMatrix({
               href: `${pgBoss}/src/manager.ts#L1331-L1333`,
             },
             bullmq: {
-              status: "limited",
-              note: "A worker runs one processor for all the jobs of its queue; the processor dispatches the jobs and wraps the handlers.",
+              status: "unsupported",
+              note: "A worker runs one processor for all the jobs of its queue, in which the application dispatches the jobs and wraps the handlers.",
               href: `${bullmq}/docs/gitbook/patterns/named-processor.md?plain=1#L1-L26`,
             },
           },
@@ -379,7 +379,7 @@ export const jobsMatrix = defineMatrix({
           cells: {
             kern: { status: "supported", href: "/tasks/keys" },
             graphile: {
-              status: "limited",
+              status: "unsupported",
               note: "A key is unique across tasks, and Graphile Worker advises putting the name of the task into the key.",
               href: `${graphile}/website/docs/job-key.md?plain=1#L142-L147`,
             },
@@ -702,8 +702,8 @@ export const jobsMatrix = defineMatrix({
             "Run several jobs of one queue or group at once across all workers, under a limit that you set, such as five requests to one API.",
           cells: {
             kern: {
-              status: "unsupported",
-              note: "A queue runs one job at a time, and `concurrency` limits one worker.",
+              status: "limited",
+              note: "A worker of some tasks limits them by its `concurrency` when it runs in one process; a `queue` runs one job at a time.",
               href: "/workers/#run-several-jobs-at-once",
               plan: backlog("group-concurrency-and-batches.md"),
             },
@@ -762,8 +762,8 @@ export const jobsMatrix = defineMatrix({
               plan: backlog("rate-limits.md"),
             },
             graphile: {
-              status: "limited",
-              note: "`forbiddenFlags`, on which a separate package builds rate limits.",
+              status: "external",
+              note: "graphile-worker-rate-limiter, which the documentation of Graphile Worker names, builds rate limits on `forbiddenFlags`.",
               href: `${graphile}/website/docs/forbidden-flags.md?plain=1#L1-L33`,
             },
             pgBoss: {
