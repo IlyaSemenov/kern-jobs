@@ -9,10 +9,13 @@ Each scenario states what kern-jobs does, and gives each project a verdict:
 - `differs`: it does the task another way.
 - `same`: it does what kern-jobs does.
 
+The verdicts compare a project with kern-jobs, while the matrix of the site compares every project, kern-jobs included, on equal terms by the tasks of users.
+A record that a row of the matrix links states what each project does for the task of the row, also where kern-jobs lacks the task, rather than only how the project differs from kern-jobs.
+
 ## Projects
 
-Use the version listed here for every comparison of a project, including [decisions](../decisions/README.md) and the [user guide](../docs/comparison.md).
-When changing a project's version, recheck all its comparison items against the new version and update their source links together.
+Records of other projects, here and in [decisions](../decisions/README.md), and the cells of the matrix of the site describe these versions unless they name another one, and a record of an issue or a pull request tells what the project did then.
+When changing the version of a project, recheck against it the records and cells of the project that name no other version, and update the links to their sources.
 
 - [Graphile Worker](https://github.com/graphile/worker) 0.18.0.
 - [graphile-worker-tasks](https://github.com/IlyaSemenov/graphile-worker-tasks) 2.6.1, typed task definitions over Graphile Worker.
@@ -55,10 +58,9 @@ Scenarios worth comparing that the topics do not cover yet:
 - Record a scenario in the file of its topic, under a heading of the scenario.
   - Open the scenario with a sentence of what kern-jobs does.
   - Give each project an item with its name, a link to its issue, documentation, or source, and a verdict.
-  - State what the project does in the scenario, such as which jobs run after which events, rather than a judgment such as a loss of jobs.
+  - State what the project does in the scenario, such as which jobs run after which events, rather than a judgment such as a loss of jobs, or an instruction to users such as "delete the failed jobs yourself".
   - Cite an issue or a pull request only for behavior of the listed version, such as a missing feature, never for a defect that the listed version fixes.
-- Use the project name from [Projects](#projects) as plain text in each item and give the version once in the project list.
-  Describe historical issues and pull requests in the past tense.
+- Name another project, here and in decisions/, as [Projects](#projects) lists it, without a link to the project and without a version unless it differs from the listed one; write a record of an issue or a pull request in the past tense.
   List a new project there with its link and the version you checked.
 - Do not link comparison/ back to architecture/.
 - Also record a scenario that another project fails while kern-jobs covers it in a comment of the test that checks the scenario, such as `// Graphile Worker ran jobs of one queue concurrently: <issue URL>`.

@@ -9,12 +9,19 @@ How to write the user documentation of kern-jobs, the VitePress site in `docs/`,
 - Keep `docs/comparison.md` a matrix of features for choosing a queue, whose rows `docs/.vitepress/comparison/jobs.ts` defines, with the review date:
   - Take the status of a cell of another project from a record of [comparison/](../comparison/README.md), from its documentation where it states the feature plainly, or, for a feature that kern-jobs lacks, from the item of [backlog/](../backlog/README.md) that keeps the capability of the project, and link the source, with its version when it differs from the version of its column.
     Link the record of comparison/ from its row, if there is one.
-  - Choose the status of a cell by what the project can do for the feature, not by the verdict of the record, which compares it with kern-jobs: a project that `differs` may support the feature.
-  - Give Graphile Worker the status of its own package, and `external` for a feature that only graphile-worker-tasks or graphile-worker-orchid gives, naming the package in the note; give BullMQ the status of its PostgreSQL backend, and name a feature of BullMQ Pro, its commercial edition, which documents Redis alone, in the note.
-  - Give a project `unsupported` for a defect only when its listed version has the defect.
-  - Leave out the cell of another project until it is checked, and give `unknown` to a cell whose sources do not settle it.
-  - Name a row by the capability that its cells judge, and define it in its description so that its status has one meaning, such as a debounce with a maximum wait rather than debounce.
-  - Keep the rows an inventory of what users can build and operate with kern-jobs: the features that the site documents, and the features of other projects that it lacks.
+  - Judge every project, kern-jobs included, on equal terms by the task of users that the row names, not by the verdict of the record, which compares the project with kern-jobs: choose the status of a cell by what the project can do for the task, so that a project that `differs` may support it, and state in its note what the project does for the task.
+  - Give `limited` to a feature that users compose by hand when the project does a part of it with something made for it, such as a `match` function of a cron item that computes local times, a view of the jobs that users group in SQL, or a call that cancels the jobs of a whole queue.
+    Give `unsupported` when users do the whole feature with SQL, code, or tools of their own, such as a lock that a handler takes, which every project allows.
+    Apply the same criterion to every cell of a row, and before publishing a change of cells, compare the cells of each changed row across the projects.
+  - Give a project the status of the packages that [Projects](../comparison/README.md#projects) lists with it, and `external` for a feature that only a separate library gives, such as graphile-worker-tasks or graphile-worker-orchid, naming the library in the note.
+    Give BullMQ the status of its PostgreSQL backend, and name a feature of BullMQ Pro, its commercial edition, which documents Redis alone, in the note.
+  - Give a project `unsupported` for a defect only when its listed version has the defect, and `declined` only when the cell links the decision of its maintainers, such as a closed issue.
+  - Leave out the cell of another project until such a source checks it, which makes it `unknown`, and give `unknown` to a cell whose sources do not settle it.
+  - Keep the rows an inventory of what users can build and operate with kern-jobs: the features that its site documents, and the features of other projects that it lacks, rather than the items of backlog/ alone.
+    Give a feature of the inventory a row before its review, also with every other cell `unknown`.
+  - Name a row by the capability that its cells judge, and define it in its description so that its status has one meaning, such as Debounce with a maximum wait rather than Debounce.
+    In a group whose title names the capability that its rows share, such as Recurring jobs, name a row by what sets it apart, such as Time zones.
+    When kern-jobs lacks only a convenience for what it does another way, name the convenience rather than the broader capability, or tell the other way in the note of its cell.
   - From the cell of kern-jobs of a feature that it lacks, link the item of backlog/ that would add it, or explain a feature that it leaves out by design, linking what to do instead when the site documents it.
   - Keep claims of performance out of the matrix until [published benchmarks](../backlog/published-benchmarks.md) measure them.
 - Link the other Kern libraries from the Kern menu of the nav, the end of the home page, and the Kern libraries section of `README.md`, which link the overview `docs/ecosystem.md` of the kern-orm site.
