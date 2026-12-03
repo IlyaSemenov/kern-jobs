@@ -43,12 +43,7 @@ With `pollInterval`, each of these jobs can wait up to that interval instead, so
 
 ### Turn notifications on or off
 
-Pass the same `notifications` value in every call to `migrateJobs` for the schema, including calls from other services and scripts.
-A call without it turns the notifications off.
-
-To change the setting:
-
-1. Run `migrateJobs` with the new value as the database role that owns the table `job`.
+1. Run `migrateJobs` with `notifications: true` or `notifications: false` as the database role that owns the table `job`.
    The change waits for the writes to the table in progress, and blocks new ones until its transaction ends, as a migration does.
 2. After the transaction commits, restart the workers.
    You can restart them one at a time.
@@ -56,6 +51,8 @@ To change the setting:
    Until then, after you turn the notifications off, a worker without `pollInterval` can take up to 30 seconds to start a new job.
 
 Change the setting in one deploy at a time: calls that run at once with different values can leave either value in effect.
+
+A call to `migrateJobs` without `notifications` keeps the setting.
 
 ### Costs
 

@@ -21,34 +21,34 @@ export interface MigrateJobsOptions {
   /** PostgreSQL schema of the tables of kern-jobs, as of `createJobs` and `startWorker`; `kern_jobs` by default. */
   schemaName?: string | undefined
   /**
-   * Whether a committed job notifies the workers of the schema, by `NOTIFY` of PostgreSQL, so that an idle worker looks for it without waiting for its next poll; `false` by default.
-   * Every call sets it, so a call without the option turns the notifications off: give every call for a schema the same value.
+   * Whether a committed job notifies the workers of the schema, by `NOTIFY` of PostgreSQL, so that an idle worker looks for it without waiting for its next poll.
+   * A new schema has the notifications off, and a call without the option keeps the setting that it finds.
    * A worker reads it when it starts, so restart the workers after a change.
    */
   notifications?: boolean | undefined
 }
 
 /**
- * Creates the PostgreSQL schema of kern-jobs with its tables, or updates the schema that an earlier version of kern-jobs created, and turns the notifications of its jobs on or off by `notifications`.
+ * Creates the PostgreSQL schema of kern-jobs with its tables, or updates the schema that an earlier version of kern-jobs created, and turns the notifications of its jobs on or off when `notifications` is `true` or `false`.
  * It runs on `target`: a driver of kern-db over a database client, such as `postgresJsDriver(sql)` of `kern-jobs/drivers/postgres-js`, as `startWorker` takes, a database of kern-db of the application, or a `Db` of kern-orm, whose own schema it ignores for `schemaName`.
  * Inside a transaction of the database, such as of a test, the migrations and the notifications commit or roll back with that transaction.
  * It changes nothing in a schema that is up to date and has the notifications as the call asks, and processes that call it at once change the schema once.
- * A call in a transaction at `REPEATABLE READ` or `SERIALIZABLE` reads the notifications as of the snapshot of the transaction, so it may alter the job table again for the value that another call has set meanwhile.
+ * A call whose `notifications` is `true` or `false`, in a transaction at `REPEATABLE READ` or `SERIALIZABLE`, reads the trigger modes as of the snapshot of the transaction, so it may alter the job table again for the value that another call has set meanwhile.
  * It throws `TypeError` for a wrong target or option before it runs a statement, and rejects with an `Error` when `notifications` is true and the job table lacks a notification trigger, such as one that was dropped, before it changes the other.
  */
 export async function migrateJobs(
   target: MigrationTarget,
   options: MigrateJobsOptions = {},
 ): Promise<void> {
-  const { schemaName = DEFAULT_SCHEMA_NAME, notifications = false } = options
+  const { schemaName = DEFAULT_SCHEMA_NAME, notifications } = options
   checkSchemaName(schemaName)
-  if (typeof notifications !== "boolean") {
+  if (notifications !== undefined && typeof notifications !== "boolean") {
     throw new TypeError("notifications must be a boolean")
   }
-  // The database also checks the target before the first statement.
-  const database = getTargetDatabase(target)
   await migrate(target, jobMigrations, { schemaName })
-  await setNotifications(database, schemaName, notifications)
+  if (notifications !== undefined) {
+    await setNotifications(getTargetDatabase(target), schemaName, notifications)
+  }
 }
 
 /** Name of the job table within its schema, as the trigger helpers of kern-migrations take it. */

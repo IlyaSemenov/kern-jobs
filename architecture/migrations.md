@@ -31,7 +31,7 @@ These rules apply from kern-jobs 1.0; a migration of a 0.x release may break the
 ## migrateJobs
 
 `migrateJobs` of `kern-jobs/migrations` applies the pending migrations of the history with `migrate` of kern-migrations to a schema, `kern_jobs` by default, and creates the schema when it is missing; `schemaName` of `createJobs` and `startWorker` must name the same schema.
-Then it turns the notifications of the jobs of the schema on or off by its option `notifications`, off without it, also when no migration was pending ([Notifications](notifications.md#setting-of-an-installation)).
+Then, when `notifications` is `true` or `false`, it turns the notifications of the jobs of the schema on or off, also when no migration was pending, and a call without it keeps them ([Notifications](notifications.md#setting-of-an-installation)).
 
 - An application must call it before its producers enqueue and its workers start, at every deploy, since a worker does not migrate ([decision](../decisions/migrations/explicit-call.md)).
 - Its target is a driver of kern-db, as `startWorker` takes, a `Database` of kern-db of the application, or a `Db` of kern-orm, whose own schema it ignores for `schemaName`.

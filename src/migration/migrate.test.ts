@@ -142,35 +142,52 @@ describe("notifications of migrateJobs", () => {
   let notifications: NotificationRecord | undefined
   afterEach(() => notifications?.close())
 
-  test("a new schema sends no notifications, true enables both triggers, and false and a call without the option disable them", async () => {
+  test("a new schema sends no notifications, true enables both triggers, false disables them, and a call without the option keeps either", async () => {
     const schemaName = table.schemaName
     await migrateJobs(testSchema.driver, { schemaName })
     expect(await notificationModes(schemaName)).toEqual(["disabled", "disabled"])
     await migrateJobs(testSchema.driver, { schemaName, notifications: true })
     expect(await notificationModes(schemaName)).toEqual(["enabled", "enabled"])
+    await migrateJobs(testSchema.driver, { schemaName })
+    await migrateJobs(testSchema.driver, { schemaName, notifications: undefined })
+    expect(await notificationModes(schemaName)).toEqual(["enabled", "enabled"])
     await migrateJobs(testSchema.driver, { schemaName, notifications: false })
     expect(await notificationModes(schemaName)).toEqual(["disabled", "disabled"])
-    await migrateJobs(testSchema.driver, { schemaName, notifications: true })
-    await migrateJobs(testSchema.driver, { schemaName, notifications: undefined })
+    await migrateJobs(testSchema.driver, { schemaName })
     expect(await notificationModes(schemaName)).toEqual(["disabled", "disabled"])
   })
 
-  test("on a migrated schema, true delivers the notification of an enqueue, a call without the option suppresses it, and true delivers it again", async () => {
+  test("on a migrated schema, true delivers the notification of an enqueue, false suppresses it, and a call without the option keeps either", async () => {
     const { name: schemaName, table: migrated } = testSchema
     notifications = await recordNotifications(testSchema)
     const counts: number[] = []
-    for (const options of [{ notifications: true }, {}, { notifications: true }]) {
+    for (const options of [
+      { notifications: true },
+      {},
+      { notifications: false },
+      {},
+      { notifications: true },
+    ]) {
       await migrateJobs(testSchema.driver, { schemaName, ...options })
       await enqueue(testSchema.conn, migrated, { task: "t" })
       counts.push(await notifications.count())
     }
-    expect(counts).toEqual([1, 0, 1])
+    expect(counts).toEqual([1, 1, 0, 0, 1])
+  })
+
+  test("a call without the option reads no trigger modes on a schema that is up to date", async () => {
+    const schemaName = testSchema.name
+    await migrateJobs(testSchema.driver, { schemaName, notifications: true })
+    const recorded = recordTexts(testSchema.driver)
+    await migrateJobs(recorded.driver, { schemaName })
+    expect(recorded.texts.filter(text => /pg_trigger|lock table|alter table/i.test(text))).toEqual(
+      [],
+    )
   })
 
   test("a call that finds the notifications as it asks neither locks nor alters the job table", async () => {
     const schemaName = testSchema.name
     const recorded = recordTexts(testSchema.driver)
-    await migrateJobs(recorded.driver, { schemaName })
     await migrateJobs(recorded.driver, { schemaName, notifications: false })
     expect(tableChanges(recorded.texts)).toEqual([])
     await migrateJobs(recorded.driver, { schemaName, notifications: true })
@@ -200,7 +217,7 @@ describe("notifications of migrateJobs", () => {
       `ALTER TABLE "${schemaName}"."job" ENABLE TRIGGER "job_notify_update"`,
     )
     await alterJobTriggers(schemaName, "enable replica trigger job_notify_update")
-    await migrateJobs(testSchema.driver, { schemaName })
+    await migrateJobs(testSchema.driver, { schemaName, notifications: false })
     expect(await notificationModes(schemaName)).toEqual(["disabled", "disabled"])
     const modes = await readTriggerModes(testSchema.database, "job", { schema: schemaName })
     expect(modes["audit"]).toBe("enabled")
@@ -219,7 +236,7 @@ describe("notifications of migrateJobs", () => {
     expect(await notificationModes(schemaName)).toEqual(["disabled", undefined])
     await alterJobTriggers(schemaName, "enable trigger job_notify_insert")
     expect(await checkJobSchema(testSchema.database, schemaName)).toEqual({ notifications: false })
-    await migrateJobs(testSchema.driver, { schemaName })
+    await migrateJobs(testSchema.driver, { schemaName, notifications: false })
     expect(await notificationModes(schemaName)).toEqual(["disabled", undefined])
   })
 

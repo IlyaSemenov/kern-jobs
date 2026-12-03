@@ -30,11 +30,11 @@ The channel is `kern_jobs` in every installation, `notificationChannel` of `work
 
 ## Setting of an installation
 
-`notifications` of [`migrateJobs`](migrations.md#migratejobs) sets whether the jobs of the schema notify, on every call: `true` turns the notifications on, and `false`, `undefined`, or a call without the option turns them off ([decision](../decisions/notifications/set-by-migrate-jobs.md)).
+`notifications` of [`migrateJobs`](migrations.md#migratejobs) sets whether the jobs of the schema notify: `true` turns the notifications on, `false` turns them off, and `undefined` or a call without the option keeps the setting, which is off in a new schema ([decision](../decisions/notifications/set-by-migrate-jobs.md)).
 
-- Every call of `migrateJobs` for a schema must pass the same value, since the latest call decides: a call without the option turns off the notifications that another call turned on.
 - A value other than a boolean or `undefined` throws `TypeError` before a statement runs.
-- After the migrations, also when none was pending, `setNotifications` of `migration/migrate.ts` reads the modes of the two triggers by `readTriggerModes` of kern-migrations, which reads the catalog alone and takes no lock, and sends nothing more when they are as the call asks.
+- After the migrations, a call with `undefined` or without the option neither reads nor alters the modes of the triggers.
+- After the migrations, also when none was pending, a call whose `notifications` is `true` or `false` runs `setNotifications` of `migration/migrate.ts`, which reads the modes of the two triggers by `readTriggerModes` of kern-migrations, which reads the catalog alone and takes no lock, and sends nothing more when they are as the call asks.
 - Otherwise it sets the modes that differ in one `ALTER TABLE` of `buildTriggerModesSql`, which names only these triggers, so the triggers of the application on the job table keep their modes.
   - `true` enables a trigger that is disabled or fires for replicas only, and keeps one that fires for ordinary writes, so a trigger that the owner set to `ALWAYS` stays so.
   - `false` disables every trigger that is not disabled.
@@ -101,8 +101,8 @@ The poll finds these:
 
 Other limitations:
 
-- Calls of `migrateJobs` for a schema must not run at once with different values, so one deployment changes the setting: they leave either value, whatever the order of their commits.
-- A call in a transaction of the application at `REPEATABLE READ` or `SERIALIZABLE` that has run a statement reads the modes of the snapshot of the transaction, also after the lock.
+- Two calls of `migrateJobs` for a schema, one with `notifications: true` and one with `notifications: false`, must not run at once, so one deployment changes the setting: they leave either value, whatever the order of their commits.
+- A call whose `notifications` is `true` or `false`, in a transaction of the application at `REPEATABLE READ` or `SERIALIZABLE` that has run a statement, reads the modes of the snapshot of the transaction, also after the lock.
   So after another session has changed the setting, it may change nothing, lock and alter the table again for the value that the other has set, which leaves that value, or alter a trigger that another session has altered meanwhile.
 
 ## Tests

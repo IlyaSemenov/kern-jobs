@@ -532,10 +532,9 @@ for (const [name, createDriver] of drivers) {
         const restricted = createDriver(role)
         try {
           const { reports, waitForStart } = await startSleepingWorker(restricted)
-          // The role cannot change the notifications: a call without the option would turn them off.
-          await expect(migrateJobs(restricted, { schemaName: testSchema.name })).rejects.toThrow(
-            "must be owner of table job",
-          )
+          await expect(
+            migrateJobs(restricted, { schemaName: testSchema.name, notifications: false }),
+          ).rejects.toThrow("must be owner of table job")
           const committedAt = Date.now()
           await createTestJobs().enqueue(syncAccount, { accountId: "3" })
           expect((await waitForStart()) - committedAt).toBeLessThan(window)
