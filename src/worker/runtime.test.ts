@@ -1239,13 +1239,11 @@ describe("heartbeat", () => {
       tasks: { t: gates.task },
       onEvent: log.onEvent,
     })
-    await log.waitFor("heartbeat")
+    const first = await log.waitFor("heartbeat")
     await sleep(5 * interval * 1000)
-    const sent = log.all("heartbeat").length
+    expect(log.all("heartbeat")).toEqual([first])
     await resume()
-    await sleep(3 * interval * 1000)
-    expect(sent).toBe(1)
-    expect(log.all("heartbeat").length).toBeGreaterThan(1)
+    await log.waitFor("heartbeat", e => e !== first)
   })
 
   test("a lease whose third exceeds the longest delay of a timer is kept by heartbeats at that delay, not at once", async () => {
