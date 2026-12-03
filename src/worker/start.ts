@@ -71,7 +71,7 @@ export interface WorkerOptions {
   lease?: number | undefined
   /**
    * Seconds between the checks for jobs to run while the worker has free slots; 1 by default, and up to 30 while the worker listens to the notifications that `migrateJobs` turned on.
-   * A job delayed by more than this interval, or a retry, starts at its run time.
+   * A longer interval delays only new jobs: delayed jobs and retries still start on time, unless their delay is shorter than the interval.
    * In a schema whose notifications `migrateJobs` turned on, a job that commits can wake an idle worker before its next poll, and the poll finds the jobs that no notification announces in time.
    */
   pollInterval?: number | undefined

@@ -12,9 +12,7 @@ const worker = startWorker(driver, { manifest, pollInterval: 5 })
 ```
 
 A longer interval sends fewer queries to the database, and new jobs wait longer.
-
-A job [delayed](../tasks/enqueue#delays) by more than the interval, or a [retry](./retries), starts at its run time.
-A job delayed by less can start up to the interval after its run time.
+[Delayed jobs](../tasks/enqueue#delays) and [retries](./retries) still start on time, unless their delay is shorter than the interval.
 
 ## Notifications
 
@@ -25,7 +23,7 @@ await migrateJobs(postgresJsDriver(sql), { notifications: true })
 ```
 
 This covers jobs that `createJobs` and the [SQL functions](../tasks/enqueue#enqueueing-from-sql) enqueue, from any service that writes to the schema.
-A job delayed by less than the poll interval then also starts at its run time.
+Jobs with a delay shorter than the poll interval then also start on time.
 
 Without `pollInterval`, a worker that listens for notifications checks for jobs every 30 seconds rather than every second.
 
