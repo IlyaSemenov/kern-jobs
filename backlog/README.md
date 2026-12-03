@@ -12,7 +12,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 
 ## Later
 
-- [Claiming with many queues](claiming-with-many-queues.md): the cost of a queue per entity, as Keys suggests.
+- [Claiming with many queues](claiming-with-many-queues.md): the cost of a queue per entity and of finding a ready job behind queues of other tasks.
 - [Plain peek](plain-peek.md): the peek of a claim cycle without recursion, once the minimum version is PostgreSQL 18.
 - [Levels without claimable heads](levels-without-claimable-heads.md): a claim cycle scans the queues at each priority whose due jobs wait behind the heads of their queues.
 - [Administration of scopes](administration-of-scopes.md): whether workers should skip the jobs of a scope that is ending.
@@ -28,6 +28,7 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Payload validation](payload-validation.md): by a Standard Schema of the task.
 - [Retention](retention.md): deleting failed jobs after a configured time, and keeping completed jobs for a configured time.
 - [Published benchmarks](published-benchmarks.md): throughput and latency on stated hardware, against pg-boss and Graphile Worker on the same workload, and the "high-performance" positioning that waits for them.
+- [Autovacuum of the job table](autovacuum-of-the-job-table.md): whether vacuum keeps up with sustained enqueues, claims, retries, and completions with the pending-task index.
 - [Generic plan of the claim of jobs without a queue](generic-plan-of-claim-plain.md): a sequential scan of the table under a generic plan.
 
 ## Without a use case
@@ -43,6 +44,7 @@ Ideas that wait for an application that needs them, or that are not planned.
 - [Priority within a queue](priority-within-a-queue.md): a shorter wait of an urgent job behind the background jobs of its queue, which still run one at a time.
 - [Transfer from pg-boss](transfer-from-pg-boss.md): moving the pending jobs of pg-boss into kern-jobs, as from Graphile Worker.
 - [Notifications off for one transaction](notifications-off-for-a-transaction.md): a bulk load or a prepared transaction in an installation that has the notifications on.
+- [Preparing the claim peek](prepared-claim-peek.md): measure per-statement preparation if an application profile shows that `claim:peek` accounts for a substantial share of database time.
 
 ## Keeping the backlog
 
