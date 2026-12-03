@@ -525,7 +525,7 @@ export function startRuntime(o: RuntimeOptions): Worker {
   }
   /**
    * Checks at the run times that cycles read, in ascending order of their times, each until a cycle that starts at or after it, whose peek sees the jobs due by then.
-   * A later read adds a check and drops none: it may no longer take an earlier read run time, such as behind 50 jobs of other tasks of a notification due before it.
+   * A later read adds a check and drops none: it may no longer take an earlier read run time, such as one beyond the shorter poll interval after the subscription ends.
    * A run time has one check, at the earliest of its reads: the time of a check grows with the time that the answer of its read takes, so that the reads of one run time give different times.
    * Every check is at most a poll interval after its read, so the list holds at most the run times that the reads of a poll interval give.
    */

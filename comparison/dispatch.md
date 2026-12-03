@@ -10,7 +10,7 @@ In an installation that turned its notifications on by `migrateJobs`, triggers o
 
 ## A job that becomes due later
 
-A worker with a free slot wakes at the run time of a delayed job, a retry in its backoff, or a debounced job that its last claim cycle read, among the first 50 run times of its priority and of its class, with or without a queue, within its poll interval.
+A worker with a free slot wakes at the run time of a delayed job, a retry in its backoff, or a debounced job that its last claim cycle read, the earliest of its tasks within its poll interval, whatever the jobs of other tasks.
 
 - Graphile Worker, lacks: polling finds the jobs that become due later ([docs](https://github.com/graphile/worker/blob/v0.18.0/website/docs/faq.md?plain=1#L22-L33)).
 - pg-boss, lacks: polling finds the delayed jobs ([docs](https://github.com/timgit/pg-boss/blob/12.38.1/docs/api/workers.md?plain=1#L313)).

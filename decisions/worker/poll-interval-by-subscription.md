@@ -4,12 +4,11 @@ A worker started without `pollInterval` checks every 30 seconds while its subscr
 While it listens, a round whose cycle found ready jobs of its tasks and ended with free slots, or whose claim statements failed, still sleeps at most a second.
 
 An idle worker without ready jobs sends two statements a cycle, the peek and the read of the next run time, so one that listens sends 2 statements every 30 seconds instead of 2 a second, a thirtieth of them.
-Notifications wake it when a job commits, and the read of the next run time when a job that it has read becomes due, so the poll is left with what neither announces: a job enqueued while the listening connection is lost, a job whose claim another worker or a producer holds back, and a job due later behind 50 run times of other tasks.
+Notifications wake it when a job commits, and the read of the next run time when a job that it has read becomes due, so the poll is left with what neither announces: a job enqueued while the listening connection is lost, and a job whose claim another worker or a producer holds back.
 
-The design gives up three things:
+The design gives up two things:
 
 - A job enqueued while the listening connection is broken but the driver has not yet reported it, such as after the server or the network dropped it without closing it, waits up to 30 seconds instead of up to a second, since the worker polls every second only from the error of the driver.
-- A job due later behind 50 run times of other tasks of its priority and class, due before it or at the same time, waits up to 30 seconds after its run time instead of up to a second, since the read of the next run time does not take it.
 - A worker that listens and has found a due job that it cannot claim, such as behind the active job of a queue, checks every second until it claims it, as without notifications.
   The peek tells neither which ready jobs a cycle could not claim nor whether it claimed them all, so a cycle that claimed every ready job of its levels with slots left also checks again a second later, once.
 

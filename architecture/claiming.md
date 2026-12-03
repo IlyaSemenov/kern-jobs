@@ -67,7 +67,7 @@ A peek drops the state of the levels that it passed without ready jobs, so the w
 Under a continuous inflow above capacity at one level, neither class nor any queue of the level starves ([decision](../decisions/claiming/slot-split.md)); a steady inflow at a higher level starves the lower ones, as the order requires, and the [summary of each priority](data-model.md#summary-of-each-priority) shows the age of the oldest due job of each level.
 
 The cycle keeps no level between cycles: a job that becomes ready above a level that the cycle already left waits for the next cycle.
-For a job whose run time comes during the cycle, the next cycle starts at once when the cycle ends with free slots and the read of the next run time finds that job among the run times that it reads; for one that commits during the cycle with a run time before its first peek, it starts at a freed slot, the poll interval, or, for a worker that listens, the [notification](notifications.md#spacing) of that job.
+For a job whose run time comes during the cycle, the next cycle starts at once when the cycle ends with free slots, by the read of the next run time; for one that commits during the cycle with a run time before its first peek, it starts at a freed slot, the poll interval, or, for a worker that listens, the [notification](notifications.md#spacing) of that job.
 
 A cycle hands each claim to the worker as soon as its statement returns: the claim is committed, and if a later statement of the cycle failed, it would otherwise stay active until its lease expires.
 Before each statement after the first, the peek, the cycle asks the worker whether to go on, so that a worker whose heartbeat failed meanwhile claims nothing more.
@@ -81,13 +81,11 @@ A cycle that ends with free slots reads the delay from its time to the next run 
   A read that fails goes to `onError` of `nextDue`, and the cycle ends as one that read no run time rather than failing, since the read only tells when to check again.
 - The server computes the delay, `run_at` minus its time at the end of the read, so the clocks of the worker and the server are never compared and the time of the read does not add to the sleep.
   It also returns the `run_at` itself, exact in microseconds, by which the worker tells reads of one run time from reads of two.
-- It reads only the run times after the time of the first peek of the cycle, `dueAfter`, which every peek returns: a job that was due before the cycle and that the cycle could not claim, such as behind the active job of its queue or under the lock of a producer, gives no delay, so it causes no loop, while a job that became due during the cycle at a level that it left gives a delay that is not positive when it is among the run times that the read takes, and the next cycle starts at once.
-  The peek returns its time truncated to milliseconds, so a job that was due within that millisecond before the peek can add a cycle, and takes a place among the run times that the read takes.
-- It reads only the run times at most `within` seconds after its time, the poll interval of the worker in the state of its subscription, which bounds its sleep anyway, so deferred jobs due later cost one index entry of each priority.
-- It is a loose index scan over every priority of the pending rows of each class, as the peek is, which reads of each priority the first 50 run times of any task in their order and takes the first of a task of the worker among them; the delay is that of the earliest of them.
-  No index orders the pending jobs of a task by `run_at`, so a read until the first job of the worker would read every deferred job of other tasks, and the next run time of any task would wake an idle worker for each of them.
-  A job of the worker behind 50 run times of other tasks, due before it or at the same time, gives no delay rather than a wake at the 50th to read on: the cycle of each such wake would claim nothing, and its peek would reread the ready jobs of other tasks that it passes, so an idle worker beside deferred jobs of other tasks runs no more cycles than its poll and its notifications start.
-- The statement writes the bound of 50 as a literal: under a generic plan, PostgreSQL estimates a limit of a parameter as a tenth of the rows, which can raise the estimated cost above the default `jit_above_cost`.
+- It reads only the run times after the time of the first peek of the cycle, `dueAfter`, which every peek returns: a job that was due before the cycle and that the cycle could not claim, such as behind the active job of its queue or under the lock of a producer, gives no delay, so it causes no loop, while a job that became due during the cycle at a level that it left gives a delay that is not positive, and the next cycle starts at once.
+  The peek returns its time truncated to milliseconds, so a job that was due within that millisecond before the peek can add a cycle.
+- It reads only the run times at most `within` seconds after its time, the poll interval of the worker in the state of its subscription, which bounds its sleep anyway.
+- For each task of the worker, it probes the index `job_pending_task_idx` on `(task, run_at)` of the pending rows for the first run time in these bounds, and the delay is that of the earliest of them ([decision](../decisions/claiming/next-run-time-read.md)).
+  So the jobs of other tasks, of any priority and class, neither hide a job of the worker nor wake an idle worker at their run times, and the read costs a probe for each task of the worker, whatever the pending jobs of other tasks.
 
 ## Accepted limitations
 
@@ -103,9 +101,8 @@ A cycle that ends with free slots reads the delay from its time to the next run 
 - A cycle that runs out of levels with slots still free ends with a peek that finds no ready job below the bound, and a worker that sleeps by the next run time sends one more statement after it.
 - A job that a producer inserts or moves earlier after the first peek of the last cycle, with a run time before the next cycle, and that the rest of that cycle does not claim, such as at a level that it has left, waits for the next cycle, which a freed slot, the run time that the last cycle read, the poll interval, or, for a worker that listens, its notification starts.
 - A job whose run time the last cycle read and that a producer deleted or postponed can cost a check more, a cycle at that run time, which reads the next run time.
-- A job of the worker behind 50 run times of other tasks of its priority and class, due before it or at the same time, after the first peek of the cycle and within the poll interval, waits for a later cycle that reads it or claims it, such as of the poll, unless an earlier read took its run time.
 - A worker whose jobs become due one after another runs a cycle at each run time, where the poll would claim those of a poll interval together.
-- The read of the next run time visits every priority of the pending rows of both classes, so its cost grows with their distinct priorities: a probe for each priority, and at most 50 rows of each priority and class.
+- The read of the next run time probes the index for each task of the worker, also for a task without pending jobs, so its cost grows with the tasks of the worker rather than with the pending jobs.
 
 ## Open questions
 

@@ -673,8 +673,8 @@ describe("the next run time", () => {
   const add = (runAt: number, o: Partial<EnqueueParams> = {}) =>
     enqueue(testSchema.conn, testSchema.table, { task: "t", runAt: T(runAt), now: T(0), ...o })
 
-  /** Returns the next run time of worker `w` at T(1) after T(1) within 1000 seconds, or by the options. */
-  const nextDue = (o: { dueAfter?: Date; now?: Date; within?: number } = {}) =>
+  /** Returns the next run time of worker `w` of task `t` at T(1) after T(1) within 1000 seconds, or by the options. */
+  const nextDue = (o: { dueAfter?: Date; now?: Date; within?: number; tasks?: string[] } = {}) =>
     peekNextDue(testSchema.conn.query, { ...W("w"), now: T(1), dueAfter: T(1), within: 1000, ...o })
 
   /** Returns the delay of the next run time that `nextDue` reads, or `null`. */
@@ -714,32 +714,62 @@ describe("the next run time", () => {
     expect(await nextDue({ now: T(2) })).toEqual({ runAt, delay: 7.000123 })
   })
 
-  test("it skips a job of another task before it among the first 50 of its priority, and of two jobs of the worker among them takes the earlier", async () => {
+  test("it skips a job of another task before it, and of two jobs of the worker takes the earlier", async () => {
     await add(5, { task: "u" })
     await add(9)
     await add(8)
     expect(await nextDueDelay()).toBe(7)
   })
 
-  test("it reads the first 50 run times of a priority: a job of the worker among them gives its delay, and one behind 50 jobs of other tasks none", async () => {
-    const others = (count: number, o: Partial<EnqueueParams> = {}) =>
-      enqueueMany(testSchema.conn, testSchema.table, {
-        task: "u",
-        jobs: Array.from({ length: count }, (_, i) => ({ runAt: T(10 + i), ...o })),
-        now: T(0),
-      })
+  test("of the tasks of the worker, it takes the earliest run time", async () => {
+    await add(9)
+    await add(6, { task: "v" })
+    await add(4, { task: "u" })
+    expect(await nextDueDelay()).toBe(8)
+    expect(await nextDueDelay({ tasks: ["t", "v"] })).toBe(5)
+  })
+
+  /** Enqueues `count` jobs of task `u` at T(0), due from `from` seconds on, `apart` seconds apart, 1 by default, with the parameters `o`. */
+  const enqueueOthers = (
+    count: number,
+    from: number,
+    o: Partial<EnqueueParams> & { apart?: number } = {},
+  ) => {
+    const { apart = 1, ...params } = o
+    return enqueueMany(testSchema.conn, testSchema.table, {
+      task: "u",
+      jobs: Array.from({ length: count }, (_, i) => ({ runAt: T(from + i * apart), ...params })),
+      now: T(0),
+    })
+  }
+
+  test("a job of the worker behind 50 jobs of other tasks of its priority and class gives its delay", async () => {
     for (const queue of [null, "q"]) {
       await testSchema.conn.query`delete from ${schema.job}`
-      await others(49, { queue })
-      expect([queue, await nextDueDelay()]).toEqual([queue, null])
-      // The job of the worker is the 50th.
+      await enqueueOthers(50, 10, { queue })
       await add(100, { queue })
       expect([queue, await nextDueDelay()]).toEqual([queue, 99])
-      await others(1, { runAt: T(60), queue })
-      // The 50th is a job of another task at T(60), before the job of the worker.
-      expect([queue, await nextDueDelay()]).toEqual([queue, null])
-      expect([queue, await nextDueDelay({ dueAfter: T(60), now: T(60) })]).toEqual([queue, 40])
     }
+  })
+
+  test("a job of the worker due at the same time as 100 jobs of other tasks gives its delay", async () => {
+    await enqueueOthers(50, 10, { apart: 0 })
+    await add(10)
+    await enqueueOthers(50, 10, { apart: 0 })
+    expect(await nextDueDelay()).toBe(9)
+  })
+
+  test("it gives the run time of a job of the worker behind jobs of other tasks when it is earlier than one of another priority or class", async () => {
+    await enqueueOthers(60, 2, { priority: 1, apart: 0.1 })
+    await add(30, { priority: 1 })
+    await add(50, { queue: "q" })
+    await add(60, { priority: 2 })
+    expect(await nextDueDelay()).toBe(29)
+    await testSchema.conn.query`delete from ${schema.job}`
+    await enqueueOthers(60, 2, { queue: "q", apart: 0.1 })
+    await add(30, { queue: "q" })
+    await add(40)
+    expect(await nextDueDelay()).toBe(29)
   })
 
   test("it is null without a pending job after dueAfter, and not positive for a job between dueAfter and the time of the statement", async () => {

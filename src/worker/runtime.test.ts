@@ -597,7 +597,7 @@ describe("the next run time", () => {
       })
       expect(active.kind).toBe("job")
     } else if (name !== "without a job") {
-      // The first 50 run times of the priority are of another task, so none wakes the worker; the first comes after the first cycle, which then reads them all.
+      // The run times of another task wake no worker of task t.
       await enqueueMany(testSchema.conn, testSchema.table, {
         task: "u",
         jobs: Array.from({ length: 60 }, (_, i) => ({ delay: dueWindow + i * 0.01 })),
@@ -744,36 +744,42 @@ describe("notifications", () => {
     expect(watched.payloads).toEqual([testSchema.name])
   })
 
-  test("a notification whose cycle no longer reads the run time that the worker sleeps until, behind 50 earlier jobs of another task, does not postpone it", async () => {
+  test("a job due later behind 50 jobs of another task that one transaction enqueues with it starts at its run time after the one notification of the transaction", async () => {
     const { log, watched } = await startNotifiedWorker()
-    const sent = watched.peeks
-    const due = await enqueueDue(2)
-    await watched.cycleEnded(sent)
-    const notified = watched.peeks
-    await enqueueMany(testSchema.conn, testSchema.table, {
+    const producer = await testSchema.connect()
+    await producer.query`begin`
+    await enqueueMany(producer, testSchema.table, {
       task: "u",
-      jobs: Array.from({ length: 50 }, () => ({ delay: 1 })),
+      jobs: Array.from({ length: 50 }, () => ({ delay: 1.5 })),
     })
-    // The cycle of the notification reads only the 50 run times of the other task.
-    await watched.cycleEnded(notified)
+    const due = await enqueue(producer, testSchema.table, { task: "t", delay: 2 })
+    await producer.query`commit`
     await expectStartAtRunTime(log, due)
+    expect(watched.payloads).toEqual([testSchema.name])
   })
 
-  test("of two read run times, the later one starts on time after the earlier one, also when a notification of 50 jobs of another task due between them hides it from the next reads", async () => {
-    const { log, watched } = await startNotifiedWorker()
+  test("of two read run times, each starts its job on time, also when the reads after them fail", async () => {
+    let failing = false
+    const failure = new Error("the read failed")
+    const { log, watched } = await startNotifiedWorker({
+      driver: {
+        ...testSchema.driver,
+        execute: statement =>
+          failing && getStatementLabel(statement.text) === toStatementLabel("claim:next-due")
+            ? Promise.reject(failure)
+            : testSchema.driver.execute(statement),
+      },
+    })
     let sent = watched.peeks
     const later = await enqueueDue(3)
     await watched.cycleEnded(sent)
     sent = watched.peeks
     const earlier = await enqueueDue(1)
     await watched.cycleEnded(sent)
-    sent = watched.peeks
-    await enqueueMany(testSchema.conn, testSchema.table, {
-      task: "u",
-      jobs: Array.from({ length: 50 }, () => ({ delay: 1.5 })),
-    })
-    await watched.cycleEnded(sent)
+    // The cycles from the earlier run time on read no run time, so only the check of the first read starts the later job before the poll.
+    failing = true
     await expectStartAtRunTime(log, earlier)
+    expect((await log.waitFor("claim-error")).error).toBe(failure)
     await expectStartAtRunTime(log, later)
   })
 

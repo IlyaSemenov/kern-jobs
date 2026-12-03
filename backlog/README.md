@@ -20,7 +20,6 @@ Within Next and Later, items run roughly from the most important; the order is a
 - [Enqueue in an explicit transaction](enqueue-in-an-explicit-transaction.md): `jobs.using(client).enqueue(…)`.
 - [Placement of the job table](placement-of-the-job-table.md): a table in a schema of the application or of each tenant, and partitions by scope.
 - [Workers across tenant schemas](workers-across-tenant-schemas.md): durable discovery of tenant-local jobs and restoring one tenant while others run.
-- [The next run time by an index of the task](next-run-time-by-task-index.md): a job of the worker behind 50 run times of other tasks may wait for the poll.
 - [Spacing of notifications under more load](notification-spacing-under-load.md): 64 idle workers, and a stream of jobs that are due at once.
 - [Transactional handlers](transactional-handlers.md): writes of a handler commit with the completion of its job.
 - [Strict FIFO queues](strict-fifo-queues.md): a failed head blocks its queue.

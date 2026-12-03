@@ -98,7 +98,6 @@ The poll finds these:
 - A due job that a producer held locked while a cycle passed it, when the producer leaves it due without moving it earlier, such as by `keep`.
 - The notifications sent while the listening connection is lost, until the subscription listens again and wakes the worker; without `pollInterval`, a worker polls every 30 seconds until its driver reports the loss, such as of a connection that the network dropped without closing it.
 - The jobs of an installation whose notifications were turned on while a worker ran, until that worker restarts, and of one whose notifications were turned off while a worker listened, which without `pollInterval` polls every 30 seconds until it restarts.
-- A job due later behind 50 run times of other tasks of its priority and class, due before it or at the same time, which the [read of the next run time](claiming.md#next-run-time) does not take; without `pollInterval`, it waits up to 30 seconds between the polls of a worker that listens.
 
 Other limitations:
 

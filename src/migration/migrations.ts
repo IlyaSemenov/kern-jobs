@@ -22,6 +22,7 @@ export const jobMigrations = defineMigrations(
     "0009_job_priority_summary": () => import("./migrations/0009_job_priority_summary"),
     "0010_job_scope_index": () => import("./migrations/0010_job_scope_index"),
     "0011_job_notifications": () => import("./migrations/0011_job_notifications"),
+    "0012_job_pending_task_index": () => import("./migrations/0012_job_pending_task_index"),
   },
   { tableName: MIGRATION_TABLE },
 )

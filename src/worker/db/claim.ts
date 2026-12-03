@@ -14,7 +14,6 @@ import {
   sql,
   type SqlPart,
   type TableAlias,
-  unsafeSql,
   type UntypedExpression,
 } from "kern-orm"
 
@@ -233,38 +232,9 @@ export interface PeekedLevels {
 /** Bound of a peek above every priority, outside the range of `smallint`. */
 const noBound = maxPriority + 1
 
-/**
- * Run times of a priority and class that the read of the next run time takes at most: no index orders the pending jobs of a task by `run_at`, so reading until the first job of the worker would read every deferred job of other tasks on every idle cycle.
- * A job of the worker behind them waits for a later cycle, such as of the poll, rather than the worker waking at the last of them to read on, whose cycle would reread the ready jobs of other tasks that its peek passes.
- */
-const nextDueWindow = 50
-
 /** Returns SQL of the condition that a row is pending of one class, queued jobs or jobs without a queue, which the partial indexes of the priorities of both classes have. */
 function isPendingOfClassSql(row: TableAlias<typeof job>, queued: boolean): UntypedExpression {
   return sql`${row.state} = 'pending' and ${row.queue} is ${queued ? sql`not null` : sql`null`}`
-}
-
-/**
- * Returns SQL of a loose index scan over the distinct priorities of the pending rows of one class below `below`, from the highest down, with `value(priority)` of each, as a recursive query `levels(priority, value)` whose recursion goes on only while `next` of the previous row holds.
- */
-function scanLevelsSql(
-  queued: boolean,
-  below: SqlPart,
-  value: (level: SqlPart) => SqlPart,
-  next: SqlPart,
-): UntypedExpression {
-  const nextLevel = aliasOf(job, "j")
-  return sql`with recursive levels(priority, value) as (
-      (select p.priority, ${value(identifier("p", "priority"))}
-       from (select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < ${below}
-             order by ${nextLevel.priority} desc limit 1) p)
-      union all
-      select n.priority, ${value(identifier("n", "priority"))}
-      from levels l, lateral (
-        select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < l.priority
-        order by ${nextLevel.priority} desc limit 1) n
-      where ${next}
-    )`
 }
 
 /**
@@ -273,32 +243,24 @@ function scanLevelsSql(
  * The probe orders by `run_at` under the equality of the priority, which matches the index: without the order, or as `exists`, the planner chose a sequential scan of the table for the table with statistics, which reads every row for a priority that has only deferred jobs.
  */
 function topLevelSql(queued: boolean, below: SqlPart, now: SqlPart, tasks: SqlPart) {
+  const nextLevel = aliasOf(job, "j")
   const probed = aliasOf(job, "r")
   const ready = (level: SqlPart) =>
     sql`coalesce((select true from ${probed}
                   where ${isPendingOfClassSql(probed, queued)} and ${probed.priority} = ${level} and ${probed.runAt} <= ${now} and ${probed.task} = any(${tasks})
                   order by ${probed.runAt} limit 1), false)`
-  return sql`(${scanLevelsSql(queued, below, ready, sql`not l.value`)}
+  return sql`(with recursive levels(priority, value) as (
+      (select p.priority, ${ready(identifier("p", "priority"))}
+       from (select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < ${below}
+             order by ${nextLevel.priority} desc limit 1) p)
+      union all
+      select n.priority, ${ready(identifier("n", "priority"))}
+      from levels l, lateral (
+        select ${nextLevel.priority} from ${nextLevel} where ${isPendingOfClassSql(nextLevel, queued)} and ${nextLevel.priority} < l.priority
+        order by ${nextLevel.priority} desc limit 1) n
+      where not l.value
+    )
     select priority from levels where value)`
-}
-
-/**
- * Returns SQL of the earliest next run time of a job of the tasks `tasks` of one class, queued jobs or jobs without a queue, or NULL for none.
- * Of each priority, it takes the run times in `(dueAfter, until]`, at most the first `nextDueWindow` of any task, and the first of a task of `tasks` among them.
- * It is a scalar subquery of a loose index scan over all the priorities of the pending rows of the class, as `topLevelSql`, which reads the run times of each in the order of the index of the priorities of the class.
- */
-function nextDueSql(queued: boolean, dueAfter: SqlPart, until: SqlPart, tasks: SqlPart) {
-  const deferred = aliasOf(job, "r")
-  // A literal rather than a parameter: under a generic plan, PostgreSQL estimates a limit of a parameter as a tenth of the rows, which made the estimated cost of the statement cross `jit_above_cost` and compile it on every execution.
-  const window = unsafeSql(String(nextDueWindow))
-  const nextRunAt = (level: SqlPart) =>
-    sql`(select min(s.run_at)
-       from (select ${deferred.runAt}, ${deferred.task} from ${deferred}
-             where ${isPendingOfClassSql(deferred, queued)} and ${deferred.priority} = ${level} and ${deferred.runAt} > ${dueAfter} and ${deferred.runAt} <= ${until}
-             order by ${deferred.runAt} limit ${window}) s
-       where s.task = any(${tasks}))`
-  return sql`(${scanLevelsSql(queued, param(t.integer, noBound), nextRunAt, sql`true`)}
-    select min(value) from levels)`
 }
 
 /**
@@ -338,27 +300,31 @@ export interface NextDue {
 
 /**
  * Returns the earliest next run time of a job of the tasks of the worker, or `null` without one, in one statement of `query`.
- * It reads the run times after `dueAfter` and at most `within` seconds after the time of the statement, of each priority of the pending jobs of both classes, as `nextDueSql` reads them.
+ * It reads the run times after `dueAfter` and at most `within` seconds after the time of the statement: of each task, the first pending one by the index `job_pending_task_idx`, whatever the jobs of other tasks, their priorities, and their queues.
  * The server computes the delay, so the clocks of the worker and the server are never compared.
- * `within` is the longest sleep of the worker, beyond which a run time changes nothing, so that a read beside deferred jobs that are due later stops at the first of each priority.
- * `dueAfter` must not be later than the time of the first peek of the cycle: a job that was due before it and that the cycle could not claim, such as behind the active job of its queue, then gives no delay, and a job that became due during the cycle gives one that is not positive when it is among the run times that the read takes.
- * An earlier one, such as truncated to milliseconds, can add a cycle, and the jobs due between it and the first peek take places among the run times that the read takes.
+ * `within` is the longest sleep of the worker, beyond which a run time changes nothing.
+ * `dueAfter` must not be later than the time of the first peek of the cycle: a job that was due before it and that the cycle could not claim, such as behind the active job of its queue, then gives no delay, and a job that became due during the cycle gives one that is not positive.
+ * An earlier one, such as truncated to milliseconds, can add a cycle for a job due between it and the first peek.
  */
 export async function peekNextDue(
   query: DbSqlQueryTemplate,
   o: Pick<ClaimOptions, "tasks" | "now"> & { dueAfter: Date; within: number },
 ): Promise<NextDue | null> {
   const now = nowSql(o.now)
-  const tasks = param(t.array(t.text), o.tasks)
   const dueAfter = param(t.timestamptz, o.dueAfter)
   const until = sql`${now} + make_interval(secs => ${param(t.doublePrecision, o.within)})`
   // The delay counts from the end of the read rather than from the time of the statement, so that the time of the read does not add to the sleep; a given `now` stands for both.
   const end = o.now ? now : sql`clock_timestamp()`
+  const deferred = aliasOf(job, "r")
   // `extract` gives an exact numeric, and microseconds since the epoch fit a double exactly until 2255; the read takes no run time beyond `within` from now.
-  // OFFSET 0 keeps the subquery from being pulled up, which would copy its scans into both uses of `d.at` and run them twice.
   const row = await query`
     select (extract(epoch from d.at) * 1000000)::float8 as run_at, extract(epoch from d.at - ${end})::float8 as delay
-    from (select least(${nextDueSql(false, dueAfter, until, tasks)}, ${nextDueSql(true, dueAfter, until, tasks)}) as at offset 0) d
+    from (
+      -- One probe of the index of the tasks per task of the worker, so that the run times of other tasks cost nothing.
+      select min((select ${deferred.runAt} from ${deferred}
+                  where ${deferred.state} = 'pending' and ${deferred.task} = w.task and ${deferred.runAt} > ${dueAfter} and ${deferred.runAt} <= ${until}
+                  order by ${deferred.runAt} limit 1)) as at
+      from unnest(${param(t.array(t.text), o.tasks)}) as w(task)) d
     where ${pauseSql("claim_next_due")}`
     .comment(toStatementLabel("claim:next-due"))
     .select({ run_at: t.doublePrecision.nullable(), delay: t.doublePrecision.nullable() })
@@ -454,7 +420,7 @@ export async function claimCycle(
   const proceed = () => statements++ === 0 || (o.proceed?.() ?? true)
   const skip: QueueRef[] = []
   const retries = { count: 0 }
-  // A job that becomes ready above a level that the cycle has left waits for the next cycle, which the read of the next run time starts at once for a job whose run time came during the cycle and that the read takes.
+  // A job that becomes ready above a level that the cycle has left waits for the next cycle, which the read of the next run time starts at once for a job whose run time came during the cycle.
   let below = noBound
   let dueAfter: Date | undefined
   while (result.length < o.slots && proceed()) {

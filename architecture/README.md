@@ -61,7 +61,7 @@ Modules of `sql/` other than tests must not import kern-db or kern-orm, not even
 
 Module paths are relative to `src/`.
 
-- [Data model](data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
+- [Data model](data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope and `job_pending_task_idx` for the next run time of the tasks of a worker), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
 - [Migrations](migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
 - [Notifications](notifications.md): the trigger function `notify_job` and the triggers `job_notify_insert` and `job_notify_update` of the job table, their channel, the setting of an installation by `migrateJobs`, the subscription of a worker, and the spacing of the claim cycles that notifications start; `migration/migrations/0011_job_notifications.ts`, `migration/migrate.ts`, and `worker/notifications.ts`.
 - [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, a job unless its key is pending, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
