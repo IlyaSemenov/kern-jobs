@@ -13,7 +13,7 @@ export const job = declareTable("job", {
   key: t.text.nullable(),
   keyMode: t.text.of<KeyMode>(),
   // SQL NULL is the payload of an enqueue that has no JSON text, such as `undefined`, and reaches the handler as `undefined`, apart from JSON `null`.
-  payload: t.jsonb.nullableAs(() => undefined),
+  payload: t.jsonb.nullable().transformWithNull({ decodeNull: () => undefined }),
   runAt: t.epochMilliseconds,
   notBefore: t.epochMilliseconds.nullable(),
   windowStartedAt: t.epochMilliseconds,
