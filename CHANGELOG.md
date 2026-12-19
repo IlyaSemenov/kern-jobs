@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.14.1
+
+### Patch Changes
+
+- faa1582: Bump kern-orm to 0.49.0 and kern-migrations to 0.18.1.
+
 ## 0.14.0
 
 ### Minor Changes
