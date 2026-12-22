@@ -1,5 +1,11 @@
 # kern-jobs
 
+## 0.14.2
+
+### Patch Changes
+
+- 4ead291: Bump kern-orm to 0.50.0 and kern-migrations to 0.20.1.
+
 ## 0.14.1
 
 ### Patch Changes
