@@ -1,9 +1,8 @@
 # User documentation
 
-How to write the user documentation of kern-jobs, the VitePress site in `docs/`, published to GitHub Pages.
-
 ## Site
 
+- Write the user documentation as the VitePress site in `docs/`, which GitHub Pages publishes.
 - Keep `README.md` short and link to the site.
 - Add every new page to the sidebar in `docs/.vitepress/config.ts`.
 - Keep `docs/comparison.md` a matrix of features for choosing a queue, whose rows `docs/.vitepress/comparison/jobs.ts` defines, with the review date:
@@ -32,16 +31,17 @@ How to write the user documentation of kern-jobs, the VitePress site in `docs/`,
 - Document what kern-jobs requires of PostgreSQL, such as a privilege or a setting, and not how PostgreSQL works or what it grants by default.
 - Start each section from what users want to achieve in their application, such as retrying failed requests, rather than from a description of the package or its concepts.
   Name only a task that users really have; when none fits, state plainly what the API does instead of inventing a task for a "To …" opening.
-  Open with a short statement of the common case and its example, and put details, alternatives, and edge cases after the example.
+- Open each section with a short statement of the common case and its example, and put details, alternatives, and edge cases after the example.
+- Write a rule that users must follow as an instruction, such as to call `close` before the process exits, rather than as the check or error that enforces it.
+- State a limitation, something that users cannot do, as a description, such as "A streamed request cannot be retried", rather than as an instruction to avoid it, unless the description loses clarity.
 - Other things being equal, write the happy path as an instruction of what to do, such as "Pass the options to `connect`", rather than as a description of the API, such as "`connect` takes options".
   This is a preference, not a rule: keep a description wherever it reads more clearly.
 - Do not restate in prose what users see in their editor's types or learn from a TypeScript or runtime error.
 - Document every guarantee that the application relies on, such as of delivery, retries, merges of keyed jobs, leases, transactions, and stopping.
-  Mention another edge case only when users must write different code because of it; record other edge cases and invariants in [contributing/architecture/](../../architecture.md) and cover them with tests.
+  Mention another edge case only when users of the feature need it to use the package, not merely because rare code must change for it; record other edge cases in the [architecture](architecture.md) and cover them with tests.
 - Name a feature by what it is, such as a scope, and give one of its uses, such as tenants, only as an example.
 - Write the name of a project or library as plain text, such as Graphile Worker, graphile-worker-tasks, or node-postgres, and format as code only what users type, such as a function, an option, an import path, or a command.
   Tell a package from its project in words, such as the dashboard package of pg-boss.
-- Write a rule that users must follow as an instruction, such as to call `close` before the process exits, rather than as the check or error that enforces it.
 
 ## Examples
 

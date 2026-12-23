@@ -114,4 +114,5 @@ Measurements come from one machine without network, so they compare designs rath
 
 ## Testing
 
+- [Tests on the sources](decisions/testing/package-tests-on-sources.md): the tests resolve the package name to `src/`, and the package tests check the packed package as a consumer installs it, rather than every test on the built package.
 - [The test double of the jobs API keeps its jobs in memory](decisions/testing/in-memory-double.md), not in the job table of the transaction of the test.
