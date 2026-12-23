@@ -2,9 +2,9 @@
 
 const repository = "https://github.com/IlyaSemenov/kern-jobs/blob/main"
 
-/** Returns the URL of a record of comparison/ by its path, such as `keys.md#debounce-with-a-bound-on-the-wait`. */
+/** Returns the URL of a record of contributing/comparison/ by its path, such as `keys.md#debounce-with-a-bound-on-the-wait`. */
 export function research(path: string): string {
-  return `${repository}/comparison/${path}`
+  return `${repository}/contributing/comparison/${path}`
 }
 
 /** Returns the URL of an item of backlog/ by its path, such as `rate-limits.md`. */

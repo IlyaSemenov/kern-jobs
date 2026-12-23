@@ -55,7 +55,7 @@ A reaper statement applies to its whole batch or to none of it, also when the re
 A worker holds a session-level advisory lock of its id in the session of its heartbeat for its life, so that a worker that starts with the id of an ended worker returns the jobs of that worker without waiting for their leases, such as after a restart of a process that was killed ([decision](../decisions/leases/worker-id-lock.md)).
 PostgreSQL releases the lock when the session ends, so a session that takes it tells that the worker that held it has stopped, its process has died, or its connection was lost.
 
-- Each running worker of an [installation](README.md#terms) must have an id of its own.
+- Each running worker of an [installation](../architecture.md#terms) must have an id of its own.
 - The heartbeat connection must be a session of PostgreSQL of its own, not a connection that a pooler in transaction mode shares between clients: PostgreSQL keeps a session lock on the server connection that took it, so another client of that connection would take the lock again, and a client of another one would wait for a lock that no worker holds.
 - The key of the lock names kern-jobs, the schema, and the id, so that workers of different installations may share an id.
 - Each heartbeat takes the lock first, which kern-db answers without a statement in a session that holds it; a heartbeat that cannot take it fails, so the worker takes no jobs while another session holds the lock, such as of a running worker of the same id.

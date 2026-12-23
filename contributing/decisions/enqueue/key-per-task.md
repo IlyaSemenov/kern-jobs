@@ -6,5 +6,5 @@ A key identifies the pending job of one task within a scope, so jobs of differen
 The alternative is one key space per scope across tasks, as in Graphile Worker.
 It lets a job of one task replace a pending job of another task with the same key.
 With kern-jobs, the producer deletes the pending job of one task, such as by `jobs.delete` with the id that its enqueue returned, and enqueues the other in one transaction.
-A delete by key is in the [backlog](../../backlog/administration.md).
+A delete by key is in the [backlog](../../../backlog/administration.md).
 Applications on Graphile Worker prefix their keys with task names to keep jobs of different tasks apart, which a per-task key space makes unnecessary.

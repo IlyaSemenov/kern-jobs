@@ -1,4 +1,4 @@
-// The matrix of docs/comparison.md: kern-jobs against other PostgreSQL job queues for TypeScript, maintained as development/user-documentation.md describes.
+// The matrix of docs/comparison.md: kern-jobs against other PostgreSQL job queues for TypeScript, maintained as contributing/conventions/documentation/user-documentation.md describes.
 
 import { defineMatrix } from "vitepress-comparison"
 

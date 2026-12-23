@@ -1,7 +1,7 @@
 # Autovacuum of the job table
 
 Can autovacuum keep up with a steady flow of jobs entering and leaving the pending state, and what does maintaining `job_pending_task_idx` cost while workers and producers are active?
-The [next-run-time measurements](../decisions/claiming/next-run-time-read.md) cover the size of the index and its write cost.
+The [next-run-time measurements](../contributing/decisions/claiming/next-run-time-read.md) cover the size of the index and its write cost.
 The benchmark disabled autovacuum on the job table, rescheduled 20,000 pending jobs, deleted half, and ran `VACUUM (INDEX_CLEANUP ON)`.
 On PostgreSQL 18.7 on disk with durability and notifications enabled, the median paired throughput of that manual vacuum was 17.5% lower with the index, with wide variation across 15 pairs.
 

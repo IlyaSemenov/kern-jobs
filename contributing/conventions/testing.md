@@ -58,4 +58,4 @@ Order concurrent transactions explicitly rather than by timing:
 
 ## Package
 
-`tests/package/install.package-test.ts` installs the dependencies of the packed package with npm from the registry and runs the quickstart of [docs/getting-started.md](../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs the network and a user of `DATABASE_URL` that can create databases.
+`tests/package/install.package-test.ts` installs the dependencies of the packed package with npm from the registry and runs the quickstart of [docs/getting-started.md](../../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs the network and a user of `DATABASE_URL` that can create databases.

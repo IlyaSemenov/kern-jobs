@@ -39,7 +39,7 @@ A successful administrative `jobs.retry()` must atomically append a due wakeup e
 Keep its `{ retried: true }`, `{ retried: false, pendingId }`, and `null` outcomes.
 
 Keep registration admission, upsert, effective deadline, and wakeup expressible in PostgreSQL after the application has resolved its task options.
-The [SQL function `enqueue`](../architecture/enqueue.md#sql-function) of an installation enqueues into the table of its own schema, which a dump of the tenant includes; a function of coordinated operation outside the tenant dump can then use the same write logic, with the installed body selecting local enqueue or enqueue with a root wakeup.
+The [SQL function `enqueue`](../contributing/architecture/enqueue.md#sql-function) of an installation enqueues into the table of its own schema, which a dump of the tenant includes; a function of coordinated operation outside the tenant dump can then use the same write logic, with the installed body selecting local enqueue or enqueue with a root wakeup.
 For example, an application migration could execute this SQL, the proposed common form of a call, in either installation:
 
 ```sql

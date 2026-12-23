@@ -6,30 +6,30 @@ kern-jobs is a PostgreSQL job queue for TypeScript.
 
 Before changing the public API, package behavior, supported runtimes, or user documentation, read the pages of the user documentation in [docs/](docs/) that the change affects.
 
-Before changing a module, read [architecture/README.md](architecture/README.md) and the files that its map lists for the module, and keep them in sync with the code.
-Keep [architecture/](architecture/README.md) to the code as it is: record a contract in the file of its topic and unresolved design of the code in its Open questions; list a new file and name a new object of the schema, such as a table, view, or SQL function, in the map.
-Before writing a SQL statement of the core, also read [Statements](architecture/drivers.md#statements).
-In architecture/, state what users must do as a requirement of the contract, such as "must run in autocommit", rather than as a description of what users do.
+Before changing a module, read [contributing/architecture.md](contributing/architecture.md) and the files that its map lists for the module, and keep them in sync with the code.
+Keep [contributing/architecture/](contributing/architecture.md) to the code as it is: record a contract in the file of its topic and unresolved design of the code in its Open questions; list a new file and name a new object of the schema, such as a table, view, or SQL function, in the map.
+Before writing a SQL statement of the core, also read [Statements](contributing/architecture/drivers.md#statements).
+In contributing/architecture/, state what users must do as a requirement of the contract, such as "must run in autocommit", rather than as a description of what users do.
 
-Record a decision in [decisions/](decisions/README.md) when an alternative has a real advantage that the chosen design gives up, such as in simplicity, speed, or a stronger guarantee, or looks better than it measures, so that it would be proposed again; keep a choice without such an alternative in architecture/ as its contract with a reason of one clause.
-Whenever you learn how another job queue handles a scenario of kern-jobs, such as from its issues, documentation, or sources, or while researching a design, record it in [comparison/](comparison/README.md).
-Track work not done yet in [backlog/](backlog/README.md).
-Follow the rules of the index of each of them.
+Record a decision in [contributing/decisions/](contributing/decisions.md) when an alternative has a real advantage that the chosen design gives up, such as in simplicity, speed, or a stronger guarantee, or looks better than it measures, so that it would be proposed again; keep a choice without such an alternative in contributing/architecture/ as its contract with a reason of one clause.
+Whenever you learn how another job queue handles a scenario of kern-jobs, such as from its issues, documentation, or sources, or while researching a design, record it in [contributing/comparison/](contributing/comparison.md).
+Track work not done yet in [backlog/](backlog.md).
+Follow the [conventions](CONTRIBUTING.md#documentation) for each of them.
 
-Read the relevant guide in [development/](development/README.md) before starting:
+Read the relevant convention before starting:
 
-- [testing.md](development/testing.md) before writing, changing, or running tests or benchmarks;
-- [user-documentation.md](development/user-documentation.md) before changing `docs/` or `README.md`;
-- [supported-versions.md](development/supported-versions.md) before changing the supported versions of PostgreSQL, Node.js, Bun, or TypeScript.
+- [testing](contributing/conventions/testing.md) before writing, changing, or running tests or benchmarks;
+- [user documentation](contributing/conventions/documentation/user-documentation.md) before changing `docs/` or `README.md`;
+- [supported versions](contributing/conventions/supported-versions.md) before changing the supported versions of PostgreSQL, Node.js, Bun, or TypeScript.
 
-Extend this guide only with stable, non-obvious conventions, architecture, contracts, workflows, and gotchas that most changes need; put those of one topic in the guide or the index of that topic.
+Extend this guide only with stable, non-obvious conventions, architecture, contracts, workflows, and gotchas that most changes need; put those of one topic in the [document](CONTRIBUTING.md#documentation) of that topic.
 Do not catalog files or restate information evident from their names and locations.
 
 ## Scope
 
-- Keep production code in `src/`, and place tests as [development/testing.md](development/testing.md) describes.
+- Keep production code in `src/`, and place tests as [contributing/conventions/testing.md](contributing/conventions/testing.md) describes.
 - Name a directory of one concept in the singular, such as `parser/`, and a directory of like items in the plural, such as `rules/`.
-- Keep the entry points limited to explicit public exports, divided as [architecture/README.md](architecture/README.md#entry-points) describes.
+- Keep the entry points limited to explicit public exports, divided as [contributing/architecture.md](contributing/architecture.md#entry-points) describes.
 - Export from an entry every type that the inferred types of its public values reference, so that the declarations of a consumer module can name them; the package test emits such declarations.
 - Treat `package.json` exports and supported runtimes as public contracts.
 

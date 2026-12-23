@@ -15,7 +15,7 @@ Even when every queue is free, the worker may visit hundreds of queues before it
 On PostgreSQL 15.20, with 16 tasks in the manifest and the worker's only ready job in the 501st queue, `claimQueued` used `job_pending_task_idx` to look up each candidate queue's head.
 With 100,000 deferred jobs of another task in the first 500 queues, adding the index raised median cycle time from 13.14 to 19.56 ms over 15 paired rounds.
 With the same jobs ready, it reduced cycle time from 80.58 to 18.23 ms.
-Both cycles filled the worker's one slot before the next-run-time read. [Plans and measurements](../decisions/claiming/next-run-time-read.md)
+Both cycles filled the worker's one slot before the next-run-time read. [Plans and measurements](../contributing/decisions/claiming/next-run-time-read.md)
 
 - Compare any change to the queue-head lookup on both distributions with the index installed, and include queues of the worker's own tasks as a control.
   An experiment that used `OFFSET 0` to read each queue in `(run_at, id)` order before filtering by task helped with deferred jobs and lost much of the gain with ready jobs.

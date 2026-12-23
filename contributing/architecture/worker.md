@@ -13,7 +13,7 @@ A sleep is rounded up to a millisecond, since a timer may truncate its delay to 
 
 - `schemaName`: the PostgreSQL schema of the job table, `kern_jobs` by default, as of `createJobs` and `migrateJobs`.
 - `concurrency`: the [slots](#slots) of the worker, 1 by default, an integer from 1 to 2^31 − 1, the largest limit of a statement.
-- `id`: the name of the worker in the rows it claims and in the key of the lock that tells whether it runs, by default of its host, its process id, and a random suffix; [storable text](README.md#terms) that is not empty, which no other running worker of the [installation](README.md#terms) may have ([Leases](leases.md#jobs-of-an-ended-worker)).
+- `id`: the name of the worker in the rows it claims and in the key of the lock that tells whether it runs, by default of its host, its process id, and a random suffix; [storable text](../architecture.md#terms) that is not empty, which no other running worker of the [installation](../architecture.md#terms) may have ([Leases](leases.md#jobs-of-an-ended-worker)).
 - `lease`: the lease in seconds of tasks without one, 60 by default, in the [range of a lease](producer.md#task-definitions).
 - `pollInterval`: the longest sleep of the claim loop while slots are free, in seconds, in every state of the subscription; the [next run time](#slots) and a wake start a claim cycle sooner.
   Without it, the worker takes the [poll intervals by the subscription](#poll-intervals-by-the-subscription), `defaultPollIntervals` of `worker/start.ts`.

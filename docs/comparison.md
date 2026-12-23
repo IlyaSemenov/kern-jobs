@@ -46,5 +46,5 @@ Hover over, focus, or tap a feature to see what it means, and an icon to see wha
 - The column of BullMQ covers its PostgreSQL backend; BullMQ Pro, its commercial edition, documents Redis alone.
 - The matrix compares the versions under the names of the libraries, as of November 2026, by their documentation and sources; a cell checked in another version names that version.
 - A question mark means that support is not confirmed.
-- The [research](https://github.com/IlyaSemenov/kern-jobs/tree/main/comparison) behind the matrix records each scenario with its sources, including edge cases that the matrix leaves out, and job queues of other languages, such as Sidekiq, GoodJob, and Oban.
+- The [research](https://github.com/IlyaSemenov/kern-jobs/blob/main/contributing/comparison.md) behind the matrix records each scenario with its sources, including edge cases that the matrix leaves out, and job queues of other languages, such as Sidekiq, GoodJob, and Oban.
 - To report a wrong or outdated cell, [open an issue](https://github.com/IlyaSemenov/kern-jobs/issues).

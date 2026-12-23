@@ -1,6 +1,6 @@
 # Notifications off for one transaction
 
-Turning the [notifications](../architecture/notifications.md) off for one transaction of an installation that has them on, such as a bulk load, or a transaction that is prepared for a two-phase commit, which PostgreSQL rejects after `NOTIFY`.
+Turning the [notifications](../contributing/architecture/notifications.md) off for one transaction of an installation that has them on, such as a bulk load, or a transaction that is prepared for a two-phase commit, which PostgreSQL rejects after `NOTIFY`.
 
 ## Preliminary decisions
 

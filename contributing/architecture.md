@@ -12,9 +12,9 @@ Its core promises:
 - Deadlines are computed in SQL from the committed row, so concurrent producers and workers never move a lease or the debounce deadline of a window backwards, other than a batch that fills, which is due at once, and no enqueue moves a retry before the end of its backoff.
 
 The public API is not settled before 1.0 and may change in any release.
-This directory specifies the SQL core, the producer API, and the worker runtime: the data model, operations, invariants, and accepted limitations.
+This document and its topics specify the SQL core, the producer API, and the worker runtime: the data model, operations, invariants, and accepted limitations.
 
-[Decisions](../decisions/README.md) record the trade-offs between designs, with their alternatives and costs, and the contracts here link them.
+[Decisions](decisions.md) record the trade-offs between designs, with their alternatives and costs, and the contracts here link them.
 
 ## Terms
 
@@ -22,7 +22,7 @@ This directory specifies the SQL core, the producer API, and the worker runtime:
 - A task is a kind of work defined in code, such as sending an email; a job is one row of the table that a worker executes as a task.
 - A scope is a namespace of keys and queues, such as of a tenant: a key merges and a queue serializes only the jobs of its scope.
   It separates jobs logically within one table and one set of workers; it is neither a partition of the table, nor a quota, nor access control.
-  An enqueue of the jobs API of a task defined with `scoped: true` takes the scope from the producer, and of another task gives its job the empty scope; a [schedule](schedules.md#scopes) of a scoped task enqueues it in each of the scopes of the schedule; the [SQL function](enqueue.md#sql-function) takes the scope of its arguments.
+  An enqueue of the jobs API of a task defined with `scoped: true` takes the scope from the producer, and of another task gives its job the empty scope; a [schedule](architecture/schedules.md#scopes) of a scoped task enqueues it in each of the scopes of the schedule; the [SQL function](architecture/enqueue.md#sql-function) takes the scope of its arguments.
   An unscoped job is a job whose scope is empty.
 - A key identifies the pending job of a task within a scope, such as `product:42`.
 - A queue serializes the jobs of a scope that name it.
@@ -61,19 +61,19 @@ Modules of `sql/` other than tests must not import kern-db or kern-orm, not even
 
 Module paths are relative to `src/`.
 
-- [Data model](data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope and `job_pending_task_idx` for the next run time of the tasks of a worker), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
-- [Migrations](migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
-- [Notifications](notifications.md): the trigger function `notify_job` and the triggers `job_notify_insert` and `job_notify_update` of the job table, their channel, the setting of an installation by `migrateJobs`, the subscription of a worker, and the spacing of the claim cycles that notifications start; `migration/migrations/0011_job_notifications.ts`, `migration/migrate.ts`, and `worker/notifications.ts`.
-- [Enqueue](enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, a job unless its key is pending, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
-- [Producer](producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.
-- [Schedules](schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors in the table `schedule`, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
-- [Administration](administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`.
-- [Claiming](claiming.md): claiming jobs with and without queues, priorities, the claim cycle, and the read of the next run time; `worker/db/claim.ts`.
-- [Settlement](settlement.md): complete, fail, and connection loss in a transaction; `worker/db/settlement.ts`.
-- [Failure jobs](failure-jobs.md): the failure task that `implement` makes of `onFailure`, the stamp of each claim, and the failure job that a terminal failure inserts with its `JobFailure`; `worker/db/failure.ts`, `task/failure.ts`, `createFailureImplementation` and `resolveFailure` of `task/task.ts`, and `toManifestTasks` of `task/manifest.ts`.
-- [Leases](leases.md): heartbeat, the reaper, and fencing; `worker/db/lease.ts`.
-- [PostgreSQL](postgresql.md): supported versions, isolation, transactions, and time; `sql/postgres.ts`.
-- [Drivers](drivers.md): the drivers of kern-db that the worker relies on, the statements of the core, the connections of the worker, and transactions; `drivers/`, `worker/driver.ts`, `worker/db/db.ts`, `worker/db/base.ts`, `worker/db/types.ts`, `worker/db/tables/`, `sql/statement.ts`, and `worker/db/sql.ts`.
-- [Testing](testing.md): the test double of the jobs API and the runs of a handler and of `onFailure` in a test; `testing/`.
-- [Transfer](transfer.md): moving the pending jobs of Graphile Worker into kern-jobs; `transfer/`.
-- [Worker](worker.md): the worker of an application and its runtime: options, implementations of tasks and the manifest, handler errors and backoff, the check of the schema, slots, the sources that start a claim cycle, claiming, leases, settlement, the reaper, stopping, and errors; `worker/`, `task/manifest.ts`, `task/run-handler.ts`, `task/errors.ts`, and `task/backoff.ts`.
+- [Data model](architecture/data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope and `job_pending_task_idx` for the next run time of the tasks of a worker), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
+- [Migrations](architecture/migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
+- [Notifications](architecture/notifications.md): the trigger function `notify_job` and the triggers `job_notify_insert` and `job_notify_update` of the job table, their channel, the setting of an installation by `migrateJobs`, the subscription of a worker, and the spacing of the claim cycles that notifications start; `migration/migrations/0011_job_notifications.ts`, `migration/migrate.ts`, and `worker/notifications.ts`.
+- [Enqueue](architecture/enqueue.md): key modes, debounce, many jobs, a job in each of many scopes, a job unless its key is pending, batches, and the SQL functions `enqueue` and `enqueue_items` with their checks `check_enqueue`, `check_items`, and `check_merge`; `sql/enqueue.ts`.
+- [Producer](architecture/producer.md): task definitions, enqueue options, and the database client of the application; `task/task.ts`, `task/options.ts`, `task/delay.ts`, `limits.ts`, and `producer/`.
+- [Schedules](architecture/schedules.md): UTC calendars, the scopes of a scoped task, persistent cursors in the table `schedule`, and atomic enqueue; `schedule/` and `worker/db/schedule.ts`.
+- [Administration](architecture/administration.md): retry of failed jobs, also by the SQL function `retry`, and delete of pending or failed jobs by id or by a filter, by the application; `producer/administration.ts`.
+- [Claiming](architecture/claiming.md): claiming jobs with and without queues, priorities, the claim cycle, and the read of the next run time; `worker/db/claim.ts`.
+- [Settlement](architecture/settlement.md): complete, fail, and connection loss in a transaction; `worker/db/settlement.ts`.
+- [Failure jobs](architecture/failure-jobs.md): the failure task that `implement` makes of `onFailure`, the stamp of each claim, and the failure job that a terminal failure inserts with its `JobFailure`; `worker/db/failure.ts`, `task/failure.ts`, `createFailureImplementation` and `resolveFailure` of `task/task.ts`, and `toManifestTasks` of `task/manifest.ts`.
+- [Leases](architecture/leases.md): heartbeat, the reaper, and fencing; `worker/db/lease.ts`.
+- [PostgreSQL](architecture/postgresql.md): supported versions, isolation, transactions, and time; `sql/postgres.ts`.
+- [Drivers](architecture/drivers.md): the drivers of kern-db that the worker relies on, the statements of the core, the connections of the worker, and transactions; `drivers/`, `worker/driver.ts`, `worker/db/db.ts`, `worker/db/base.ts`, `worker/db/types.ts`, `worker/db/tables/`, `sql/statement.ts`, and `worker/db/sql.ts`.
+- [Testing](architecture/testing.md): the test double of the jobs API and the runs of a handler and of `onFailure` in a test; `testing/`.
+- [Transfer](architecture/transfer.md): moving the pending jobs of Graphile Worker into kern-jobs; `transfer/`.
+- [Worker](architecture/worker.md): the worker of an application and its runtime: options, implementations of tasks and the manifest, handler errors and backoff, the check of the schema, slots, the sources that start a claim cycle, claiming, leases, settlement, the reaper, stopping, and errors; `worker/`, `task/manifest.ts`, `task/run-handler.ts`, `task/errors.ts`, and `task/backoff.ts`.
