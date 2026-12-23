@@ -13,7 +13,8 @@
   A need for an external service or a fixture of its own does not move a test there.
   Keep the harness that they share in `testing/`, importing the package by name too.
 - Add a scenario to the package tests only if it can pass on the sources and fail because of how the package is built, published, installed, resolved, or imported; npm-consumer's [guide to choosing what to test](https://github.com/IlyaSemenov/npm-consumer#choosing-what-to-test) lists such scenarios.
-- Export a value of every new kind that users create with the package, such as a task or a manifest, from the consumer modules in `tests/package/fixtures/`, so that the package test emits its declaration.
+- Export a value of every new kind that users create with the package, such as a task or a manifest, from the consumer modules in `tests/package/fixtures/`, so that the package test emits its declaration, and check its type in `type-tests/` there.
+- Add to the package test a module for each new entry point, whose declarations the test emits in a program of its own: a module of another entry point in the program can hide a type that this one does not export.
 - Give each kind of test a file suffix that tells which script runs it:
   - `*.test.ts`: runtime tests, which the `test` script runs.
   - `*.type-test.ts`: compile-only type tests, which only the `types` script checks.
@@ -57,4 +58,10 @@ Order concurrent transactions explicitly rather than by timing:
 
 ## Package
 
-`tests/package/install.package-test.ts` installs the dependencies of the packed package with npm from the registry and runs the quickstart of [docs/getting-started.md](../../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs the network and a user of `DATABASE_URL` that can create databases.
+`tests/package/consumer.package-test.ts` creates its consumer projects with [npm-consumer](https://github.com/IlyaSemenov/npm-consumer), from one tarball:
+
+- `fixtures/`: an application on node-postgres, with the dependencies linked from the repository.
+- `producer/`: a project that has the package without its dependencies.
+- `quickstart/`: a project that installs the package with npm.
+
+The last one installs the dependencies of the packed package from the registry and runs the quickstart of [docs/getting-started.md](../../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs the network and a user of `DATABASE_URL` that can create databases.

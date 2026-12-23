@@ -1,4 +1,4 @@
-// Task definitions of the consumer, exported with inferred types that its declarations name through the exports of kern-jobs; the type tests of `declaration-consumer/` check the emitted types.
+// Task definitions of the consumer, exported with inferred types that its declarations name through the exports of kern-jobs; the type tests of `type-tests/` check the emitted types.
 
 import { defineTask, exponentialBackoff, fixedBackoff } from "kern-jobs"
 

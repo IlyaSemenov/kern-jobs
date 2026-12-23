@@ -44,7 +44,7 @@ jobs:
         run: bun run docs:build
 
   test:
-    name: Test (PostgreSQL ${{ matrix.postgres }}${{ matrix.node && format(', Node.js {0}', matrix.node) || '' }})
+    name: Test (PostgreSQL ${{ matrix.postgres }})
     # A release commit only versions a commit whose CI the release has waited for.
     # A skipped job satisfies required status checks, unlike a skipped workflow.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
@@ -54,11 +54,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The minimum and the newest supported major versions of PostgreSQL: the minimum one runs on the minimum major version of Node.js of engines in package.json, the newest one on the Node.js of mise.toml.
-        include:
-          - postgres: 15
-            node: 24
-          - postgres: 18
+        # The minimum and the newest supported major versions.
+        postgres: [15, 18]
 
     services:
       postgres:
@@ -77,8 +74,6 @@ jobs:
 
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost
-      # mise.node<N>.toml and its lock file mise.node<N>.lock override the Node.js of mise.toml; mise takes mise.toml alone when it is empty.
-      MISE_ENV: ${{ matrix.node && format('node{0}', matrix.node) || '' }}
 
     steps:
       - name: Checkout
@@ -92,8 +87,14 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
+      # The packed package is tested on one version of PostgreSQL: its tests check the build and the installation, not the SQL.
       - name: Build and test packed package
+        if: ${{ matrix.postgres == 18 }}
         run: bun run test:package
+
+      - name: Build and test packed package on the minimum supported version of Node.js
+        if: ${{ matrix.postgres == 18 }}
+        run: mise exec node@24 -- bun run test:package
 
       # The restart scenario starts a temporary cluster from the PostgreSQL binaries of the runner.
       - name: Locate PostgreSQL binaries
