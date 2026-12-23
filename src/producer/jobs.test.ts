@@ -1023,7 +1023,9 @@ describe("enqueueMany", () => {
 
   test("enqueues a job for each hole of a sparse array, as for undefined", async () => {
     const jobs = createJobs(pool, { schemaName: testSchema.name })
-    const results = await jobs.enqueueMany(defineTask("t"), new Array<void>(2))
+    const sparse: void[] = []
+    sparse.length = 2
+    const results = await jobs.enqueueMany(defineTask("t"), sparse)
     expect(results.map(r => r.created)).toEqual([true, true])
     expect((await jobRows(testSchema.conn.query)).map(row => row.payload)).toEqual([
       undefined,

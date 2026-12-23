@@ -168,7 +168,8 @@ describe("a partial failure of a batch", () => {
 
   test("is invalid for indexes or errors changed after its constructor", () => {
     // Indexes of two holes, whose prototype has elements.
-    const inherited: number[] = new Array<number>(2)
+    const inherited: number[] = []
+    inherited.length = 2
     Object.setPrototypeOf(
       inherited,
       Object.assign(Object.create(Array.prototype) as object, [0, 2]),

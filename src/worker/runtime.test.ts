@@ -1979,12 +1979,14 @@ describe("partial failures of batches", () => {
         t: {
           handler(job) {
             const error = new BatchItemsError([[1, "b failed"]])
+            const hole: number[] = []
+            hole.length = 1
             // An index without a primitive value, or a hole of the array whose prototype has the index 1.
             const indexes =
               job.key === "opaque"
                 ? [Object.create(null) as number]
                 : Object.setPrototypeOf(
-                    new Array<number>(1),
+                    hole,
                     Object.assign(Object.create(Array.prototype) as object, [1]),
                   )
             Object.defineProperty(error, "indexes", { value: indexes })
