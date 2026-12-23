@@ -79,3 +79,4 @@ Do not catalog files or restate information evident from their names and locatio
 - Run `src/worker/fuzz.test.ts` with several values of `FUZZ_SEED` only when a change touches the behavior of claiming, settlement, leases, the reaper, or stopping, not for a refactor that keeps their SQL and logic.
 - Run the `test:package` script when package exports, declarations, the build configuration, or supported runtimes change; it builds the package first.
 - Run the `docs:build` script when site pages or the VitePress configuration change.
+- Run `bun dedupe` after changing dependencies: the test workflow fails when `bun.lock` has duplicate versions.
