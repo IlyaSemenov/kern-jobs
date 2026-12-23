@@ -37,11 +37,8 @@ export type RunFailureOptions<Scope extends string | null = string | null> = {
 /** Arguments of `runFailure` after the implementation: a task defined with `scoped: true` takes the options with the scope of the failed job. */
 // The arguments of a task that is not scoped are a union whose first member, with a payload, is not conditional on the payload type, so that a wrapper generic over the payload passes a payload and options without a cast.
 export type RunFailureArgs<P, Scope extends string | null> = null extends Scope
-  ?
-      | [payload: P, options?: RunFailureOptions<Scope> | undefined]
-      | (undefined extends P
-          ? [payload?: P, options?: RunFailureOptions<Scope> | undefined]
-          : never)
+  ? | [payload: P, options?: RunFailureOptions<Scope> | undefined]
+    | (undefined extends P ? [payload?: P, options?: RunFailureOptions<Scope> | undefined] : never)
   : [payload: P, options: RunFailureOptions<Scope>]
 
 /**

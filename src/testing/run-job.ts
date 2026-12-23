@@ -26,9 +26,8 @@ export type RunJobOptions<Scope extends string | null = string | null> = {
 /** Arguments of `runJob` after the implementation: a task defined with `scoped: true` takes the options with the scope of its job. */
 // The arguments of a task that is not scoped are a union whose first member, with a payload, is not conditional on the payload type, so that a wrapper generic over the payload passes a payload and options without a cast.
 export type RunJobArgs<P, Scope extends string | null> = null extends Scope
-  ?
-      | [payload: P, options?: RunJobOptions<Scope>]
-      | (undefined extends P ? [payload?: P, options?: RunJobOptions<Scope>] : never)
+  ? | [payload: P, options?: RunJobOptions<Scope>]
+    | (undefined extends P ? [payload?: P, options?: RunJobOptions<Scope>] : never)
   : [payload: P, options: RunJobOptions<Scope>]
 
 /**

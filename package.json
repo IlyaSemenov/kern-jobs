@@ -50,23 +50,23 @@
   },
   "devDependencies": {
     "@arethetypeswrong/core": "^0.18.5",
-    "@changesets/cli": "^3.0.3",
-    "@ilyasemenov/oxc-config": "^0.1.1",
-    "@tsconfig/bun": "^1.0.11",
-    "@types/bun": "^1.4.4",
+    "@changesets/cli": "^3.2.0",
+    "@ilyasemenov/oxc-config": "^0.1.3",
+    "@tsconfig/bun": "^1.0.12",
+    "@types/bun": "^1.5.0",
     "@types/pg": "^8.23.1",
     "changesets-release": "^2.4.1",
     "graphile-worker": "0.18.0",
     "graphile-worker-0.16": "npm:graphile-worker@0.16.6",
     "orchid-orm": "^1.78.47",
-    "oxfmt": "^0.77.0",
-    "oxlint": "^1.92.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "pg": "^8.23.1",
     "postgres": "^4.1.0",
     "publint": "^0.3.25",
     "pure-rand": "^8.4.2",
-    "tsdown": "^0.23.7",
-    "typescript": "^7.0.2",
+    "tsdown": "^0.23.11",
+    "typescript": "^7.1.2",
     "typescript-6": "npm:typescript@6.0.3",
     "vitepress": "^1.6.4",
     "vitepress-comparison": "^1.2.0"
@@ -75,5 +75,5 @@
     "bun": ">=1.4",
     "node": ">=24"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.5.0"
 }
