@@ -226,7 +226,7 @@ Without `onError`, the worker writes the errors with `console.error`, so that a 
 ## Events
 
 The runtime reports its events synchronously to `onEvent`, for tests and for `onError`, and ignores an error that `onEvent` throws.
-The events are not public: an application observes the worker through `onError`, `ready`, and `state` ([Open questions](#open-questions)).
+The events are not public: an application observes the worker through `onError`, `ready`, and `state` ([backlog](../../backlog/worker-events.md)).
 
 ## Accepted limitations
 
@@ -245,10 +245,3 @@ The events are not public: an application observes the worker through `onError`,
 - An ordinary error that a handler throws after the abort `stop` counts as an interruption, also when it is a real failure: it is not reported, and the job runs again without spending its attempt, on every stop that interrupts it before it gives up, beyond `maxAttempts`.
 - After a claim statement whose connection broke, the server may have committed the claim; the job spends an attempt and returns after its lease.
 - Without `pollInterval`, a worker that listens and has found a due job of its tasks that it cannot claim, such as behind the active job of a queue that runs for hours, checks every second until it claims it or finds none.
-
-## Open questions
-
-- Whether the heartbeat interval and the abort margin become options.
-- Public events beside `onError`, such as of completed jobs, which the table cannot count since complete deletes the job.
-- Throughput with a pool smaller than the concurrency, when settlements wait for connections, is not measured.
-- A run of several hours under load is not done.

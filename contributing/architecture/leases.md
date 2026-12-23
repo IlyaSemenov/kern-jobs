@@ -78,7 +78,3 @@ A complete that meets a row locked by the reaper waits for its transaction and f
 - A job of an ended worker whose key a producer transaction holds past the timeout of every batch of the return stays active until the reaper returns it after its lease; when producers hold the keys of every row of a batch, the return ends, and the jobs after them wait for their leases too.
 - A worker whose heartbeat session ended while its process runs, such as after the loss of its connection, holds no lock until a heartbeat in its next session takes it again: a worker that starts with its id in between returns its jobs, whose handlers still run until the first worker aborts them at the deadline of their leases, since its heartbeat fails at the lock before it extends them, and the first worker takes no jobs while the second one runs.
 - After `stop` gives up, its handlers may still run without the lock, and a worker that starts with its id returns their jobs at once.
-
-## Open questions
-
-- The reaper could merge by the key mode, which the row carries, instead of detaching.

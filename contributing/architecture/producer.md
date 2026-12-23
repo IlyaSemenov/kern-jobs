@@ -120,6 +120,6 @@ The `schemaName` of `createJobs` names the PostgreSQL schema of the job table, `
 `checkSchemaName` of `sql/job-table.ts`, which `createJobTable` and `migrateJobs` call, throws `TypeError` for a name that is not [storable text](../architecture.md#terms) of 1 to 63 bytes in UTF-8.
 PostgreSQL of a standard build truncates a longer name, also a quoted one, so two names that differ only after its 63rd byte would name one schema.
 
-## Open questions
+## Accepted limitations
 
 - Producers on postgres.js 3, whose `unsafe` has the same shape, are not tested.

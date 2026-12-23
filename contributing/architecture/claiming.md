@@ -103,9 +103,4 @@ A cycle that ends with free slots reads the delay from its time to the next run 
 - A job whose run time the last cycle read and that a producer deleted or postponed can cost a check more, a cycle at that run time, which reads the next run time.
 - A worker whose jobs become due one after another runs a cycle at each run time, where the poll would claim those of a poll interval together.
 - The read of the next run time probes the index for each task of the worker, also for a task without pending jobs, so its cost grows with the tasks of the worker rather than with the pending jobs.
-
-## Open questions
-
-- The queue scan visits the queues in order until it finds a free one, and each queue whose head another transaction holds takes a statement that returns `busy`: with 500 queues, of which 450 had an active job and 50 a head locked by a producer, a cycle took about 55 statements; whether such loads need a cheaper skip is open.
-- Whether many deferred pending jobs, such as 10,000 due in a day, slow the claim of ready ones is not measured.
-- Without statistics of the table, such as before its first `ANALYZE`, the claim cycles of 200 steps of 20 queues with a growing backlog took about 10 times as long as after an `ANALYZE` on PostgreSQL 15; their plans are not examined.
+- The queue scan sends a statement for each queue whose head another transaction holds before it finds a free one: with 500 queues, of which 450 had an active job and 50 a head locked by a producer, a cycle took about 55 statements.

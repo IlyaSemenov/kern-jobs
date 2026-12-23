@@ -114,14 +114,10 @@ At 03:01:00, recovering that occurrence for an already registered schedule requi
 - A lock timeout can delay the next successful check past the matching minute.
   Recovery then requires a catch-up window that still includes the occurrence.
 - A rolled-back first registration leaves no row, so the next check registers the schedule again at its own minute, and catch-up recovers no occurrence before it.
-- Rows for schedules removed from every manifest remain in the database.
+- Rows for schedules removed from every manifest remain in the database, and no API removes them.
+- The worker gives the function of the scopes neither a timeout nor an abort signal.
 - A slow check delays the later schedules of its round, also by the function of its scopes, and a function that never settles stops the checks of its worker and keeps a `stop` without a timeout from resolving.
 - Each worker sends at least one transaction per schedule every round, also for a minute that it has already seen checked.
 - One scope whose enqueue fails or waits past the lock timeout delays the jobs of every scope of the schedule to a later check, which without catch-up must start within the minute of the occurrence.
 - A check that waits with its scopes for the lock of the row fails with the error of the lock timeout when another worker holds the row longer, such as by an enqueue that waits for a producer or one of many scopes, also when that worker covers the occurrence and leaves the check nothing to enqueue.
 - The transaction of a check grows with its scopes: in seven runs on a workstation, a check of 50,000 scopes took about 0.3 seconds for a task without a key and 0.7 to 1 second for merges into pending jobs of a key.
-
-## Open questions
-
-- There is no API for removing the row of a retired schedule.
-- The worker gives the function of the scopes neither a timeout nor an abort signal.

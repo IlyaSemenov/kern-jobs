@@ -60,7 +60,7 @@ Then, when `notifications` is `true` or `false`, it turns the notifications of t
 - `verifyMigrations` of kern-migrations applies each migration of the history, rolls it back to the structure before it, and applies it again.
 - `createTestSchema` and the harness of `testing/` create the schema of each test with the history, so every test of the core and the worker runs on the schema that `migrateJobs` creates.
 
-## Open questions
+## Accepted limitations
 
+- No API removes the schema of kern-jobs.
 - No test runs the producers and the workers of the previous release on a schema that the current history migrated.
-- Removing the schema of kern-jobs has no API.

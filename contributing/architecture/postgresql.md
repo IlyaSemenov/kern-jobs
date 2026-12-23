@@ -40,8 +40,6 @@ Workers and their reapers reconnect after a restart of the server, also in immed
 
 - An enqueue tells an insert from an update by `xmax = 0` of the returned row.
 
-## Open questions
+## Accepted limitations
 
-- Whether an enqueue rejects a transaction at another isolation level, and how the single statements of the worker run at `READ COMMITTED` when `default_transaction_isolation` of the database is higher.
-- Whether the worker sets `client_connection_check_interval` on its connections.
-- Not tested: failover to a replica, half-open connections, `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` of application connections, PgBouncer in transaction mode, and partitioned tables.
+- Failover to a replica, half-open connections, the timeouts `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` of the connections of the application, PgBouncer in transaction mode, and partitioned tables are not tested.

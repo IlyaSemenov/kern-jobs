@@ -114,7 +114,3 @@ Other limitations:
 - `worker/faults/restart.test.ts` checks that a worker listens again after a restart of the server, and that a job that commits while it is idle then starts long before its poll.
 - `tests/worker.test.ts` checks through the public API, on each driver, that a job that commits starts long before the poll, also on a worker of a role that cannot alter the job table, and the peeks of idle workers without `pollInterval`, the next job of a queue that another worker ran, and a delayed job, while they listen.
 - `worker/notifications.bench.ts` measures the delay of dispatch, the claim cycles of idle workers by the spacing, and the commits a second of producers with the triggers disabled and enabled.
-
-## Open questions
-
-- The cost of the notifications to producers is measured only on one virtual machine and one version of PostgreSQL, whose virtual disk commits about 150 times a second from one connection; a disk with a faster flush raises the rate that the commits that notify share.

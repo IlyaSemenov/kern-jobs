@@ -120,7 +120,3 @@ For example, with `delay` 2 and `maxWait` 10, events every 0.5 seconds from 0 to
 - The JSON array of `enqueueMany` is one text parameter, which PostgreSQL limits to 1 GB, and the client holds it in memory.
   The statement of many jobs that all merge into pending jobs, in `debounce` mode with `resetAttempts`, took about 17, 190, and 970 ms for 1,000, 10,000, and 40,000 jobs under a generic plan; more jobs, and the serialization and the mapping of the results in JavaScript, are not measured.
 - Each append to a batch writes the whole payload in a new row version, with its TOAST, so the cost of an append grows with the items of the open batch, which `max_items` bounds; a batch of thousands of items would need a table of items, and appends to one key are not measured.
-
-## Open questions
-
-- `keep` could lock the row with `ON CONFLICT DO UPDATE … WHERE false`, which writes no row version but returns no id.

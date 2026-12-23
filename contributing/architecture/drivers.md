@@ -72,7 +72,3 @@ A settlement whose operation lost its connection has an unknown outcome when [`i
 ## Accepted limitations
 
 - node-postgres gives the severity of an error only in the language of the server, so with translated messages, an error that ends the session with a code that a statement also gets, such as `40001` of a conflict with recovery on a replica, throws `QueryError`: the worker keeps the connection, and its next statement on it fails with `ConnectionError`.
-
-## Open questions
-
-- The single statements of the worker run at the default isolation of the connections of the pool.
