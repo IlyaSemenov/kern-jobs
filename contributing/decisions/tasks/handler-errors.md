@@ -33,5 +33,3 @@ export const chargeCardTask = defineTask("payments.charge", {
 In the definition, which producers import, the classifier brings the error classes of the code of handlers into producers, such as a web server that only enqueues.
 In the implementation, as an option of `implement`, it would keep them to the worker.
 Sidekiq passes the exception to `sidekiq_retry_in`, which computes the delay of the retry.
-
-`instanceof` does not tell an error of another copy of kern-jobs in the process, which the classes give up.

@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { BatchItemsError, RetryError, TerminalError } from "../task/errors"
+import { importCopy } from "../test-harness/copy"
 
 import type { AbortReason } from "./events"
 import {
@@ -65,6 +66,22 @@ test("classifies thrown values, and captures the delay of a RetryError and what 
     { type: "other" },
     { type: "other", failure: trap },
     { type: "retry", failure: trap },
+  ])
+})
+
+test("classifies the errors of another copy of the package as its own", async () => {
+  const copy = await importCopy<typeof import("../task/errors")>(
+    import.meta.resolve("../task/errors"),
+  )
+  const thrown = [
+    new copy.TerminalError("bad payload"),
+    new copy.RetryError("rate limited", { delay: 60 }),
+    new copy.BatchItemsError([[1, "boom"]]),
+  ].map(classifyThrown)
+  expect(thrown).toEqual([
+    { type: "terminal" },
+    { type: "retry", delay: 60 },
+    { type: "items", report: { indexes: [1], errors: ["boom"] } },
   ])
 })
 

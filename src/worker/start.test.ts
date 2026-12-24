@@ -143,9 +143,10 @@ describe("a running worker", () => {
       onError(error, info) {
         if (info.source !== "handler") return
         decisions.set(info.job.id, info.decision)
-        // Makes the terminal error an ordinary one and the ordinary error a terminal one.
-        const prototype = error instanceof TerminalError ? Error.prototype : TerminalError.prototype
-        Object.setPrototypeOf(error, prototype)
+        // Makes the ordinary error a terminal one; the brand of a terminal error cannot be removed.
+        if (!(error instanceof TerminalError)) {
+          Object.setPrototypeOf(error, TerminalError.prototype)
+        }
         if (decisions.size === 2) reported.resolve()
       },
     })

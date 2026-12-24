@@ -1,4 +1,8 @@
+// Errors of handlers: their fields and checks, and `instanceof` across copies of the package.
+
 import { expect, test } from "bun:test"
+
+import { importCopy } from "../test-harness/copy"
 
 import { BatchItemsError, RetryError, TerminalError } from "./errors"
 
@@ -68,4 +72,23 @@ test("BatchItemsError rejects no failed items, a repeated index, and an index th
   for (const index of [-1, 0.5, NaN, Infinity, 2 ** 53, "1", Object.create(null)]) {
     expect(() => new BatchItemsError([[index as number, "a"]])).toThrow(RangeError)
   }
+})
+
+test("instanceof matches only the corresponding error class across copies of the package", async () => {
+  const copy = await importCopy<typeof import("./errors")>(import.meta.resolve("./errors"))
+  expect(copy.TerminalError).not.toBe(TerminalError)
+  const errors = [
+    new copy.TerminalError("bad payload"),
+    new copy.RetryError("rate limited", { delay: 30 }),
+    new copy.BatchItemsError([[0, "a"]]),
+  ]
+  expect(
+    errors.map(error =>
+      [TerminalError, RetryError, BatchItemsError].map(errorClass => error instanceof errorClass),
+    ),
+  ).toEqual([
+    [true, false, false],
+    [false, true, false],
+    [false, false, true],
+  ])
 })

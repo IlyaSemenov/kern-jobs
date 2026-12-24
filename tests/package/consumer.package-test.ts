@@ -59,6 +59,37 @@ describe("an application on node-postgres", () => {
   })
 })
 
+describe("an application whose shared package has a copy of kern-jobs of its own", () => {
+  let consumer: Consumer
+
+  beforeAll(async () => {
+    consumer = await createConsumer({
+      package: packed,
+      fixtures: join(import.meta.dirname, "copies"),
+      dependencies: ["pg"],
+      copies: ["shared"],
+    })
+  }, 60_000)
+
+  afterAll(() => consumer?.dispose())
+
+  test.each(["node", "bun"])(
+    "settles the jobs of the shared package by the errors of its copy on %s",
+    async runtime => {
+      const { stdout } = await consumer.run(runtime, ["main.ts"])
+
+      expect(JSON.parse(stdout)).toEqual({
+        copies: 2,
+        rows: [
+          { task: "payments.charge", state: "failed", payload: null, delay: null },
+          { task: "accounts.sync", state: "pending", payload: null, delay: 1000 },
+          { task: "pages.rebuild", state: "pending", payload: ["2"], delay: 2 },
+        ],
+      })
+    },
+  )
+})
+
 describe("a project without the dependencies of kern-jobs and a client library", () => {
   let consumer: Consumer
 

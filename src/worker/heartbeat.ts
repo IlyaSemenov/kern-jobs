@@ -1,5 +1,6 @@
 // Leases of the claims of a worker: heartbeats in a session of their own, which holds the lock of the worker id, one at a time, and the local deadlines that abort a handler whose lease the worker cannot confirm.
 
+import { brandErrorClass } from "fehler"
 import { type OpenedSession, QueryError, type StatementExecutor } from "kern-orm/db"
 
 import { toStatementLabel } from "../sql/statement"
@@ -10,10 +11,12 @@ import { heartbeat } from "./db/lease"
 import type { AbortReason, WorkerEvent } from "./events"
 import { type Loop, maxTimerDelay, monotonicNow, startLoop } from "./loop"
 
+// Keep the key of `brandErrorClass`, and the values of `reason`, the same in every version, so that a handler recognizes an abort by a worker of another copy of kern-jobs.
+
 /**
  * Reason of the aborted signal of a handler, `signal.reason`, which `signal.throwIfAborted()` throws and an API that takes the signal, such as `fetch`, rejects with.
  */
-export class HandlerAbort extends Error {
+export class HandlerAbort extends brandErrorClass(Error, "kern-jobs.HandlerAbort") {
   override readonly name = "HandlerAbort"
 
   constructor(

@@ -61,6 +61,7 @@ Order concurrent transactions explicitly rather than by timing:
 `tests/package/consumer.package-test.ts` creates its consumer projects with [npm-consumer](https://github.com/IlyaSemenov/npm-consumer), from one tarball:
 
 - `fixtures/`: an application on node-postgres, with the dependencies linked from the repository.
+- `copies/`: an application whose package `shared/` has a copy of kern-jobs of its own.
 - `producer/`: a project that has the package without its dependencies.
 - `quickstart/`: a project that installs the package with npm.
 

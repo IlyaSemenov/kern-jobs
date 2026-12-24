@@ -1,4 +1,4 @@
-// Heartbeat of a worker on a fake connection: one heartbeat at a time, health, reopening its session, the lock of its session, stopping, lost and busy claims, and local deadlines.
+// Heartbeat of a worker on a fake connection: one heartbeat at a time, health, reopening its session, the lock of its session, stopping, lost and busy claims, local deadlines, and the reason of an abort across copies of the package.
 
 import { afterEach, expect, jest, test } from "bun:test"
 
@@ -11,6 +11,8 @@ import {
   queryOn,
   type TextValue,
 } from "kern-orm/db"
+
+import { importCopy } from "../test-harness/copy"
 
 import type { ClaimRef } from "./db/claim"
 import { bindWorkerDb } from "./db/db"
@@ -431,4 +433,11 @@ test("after its handler ends, an unconfirmed lease is not aborted, and the heart
   expect(kept.signal.aborted).toBe(false)
   expect(events.filter(e => e.type === "abort")).toEqual([])
   expect(sent).toBeGreaterThan(5)
+})
+
+test("instanceof recognizes a HandlerAbort of another copy of the package", async () => {
+  const copy = await importCopy<typeof import("./heartbeat")>(import.meta.resolve("./heartbeat"))
+  expect(copy.HandlerAbort).not.toBe(HandlerAbort)
+  expect(new copy.HandlerAbort("stop") instanceof HandlerAbort).toBe(true)
+  expect(new Error("stop") instanceof HandlerAbort).toBe(false)
 })
