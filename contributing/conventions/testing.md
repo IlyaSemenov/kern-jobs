@@ -19,6 +19,7 @@
   - `*.test.ts`: runtime tests, which the `test` script runs.
   - `*.type-test.ts`: compile-only type tests, which only the `types` script checks.
   - `*.package-test.ts`: tests of the packed package, which the `test:package` script runs after the build.
+  - `<key>.migration-test.ts`: the change of data by one migration, which `src/migration/migrations.test.ts` runs through `verifyMigrations`.
 - Give a new kind of test that needs a run of its own a suffix of its own, so that the `test` script does not pick it up.
 
 ## Writing tests

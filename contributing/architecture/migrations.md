@@ -58,6 +58,7 @@ Then, when `notifications` is `true` or `false`, it turns the notifications of t
 ## Tests
 
 - `verifyMigrations` of kern-migrations applies each migration of the history, rolls it back to the structure before it, and applies it again.
+- A migration that changes existing rows has a migration test beside it, `<key>.migration-test.ts`, which `verifyMigrations` runs: it inserts rows before the migration and checks them after it, since the verification alone compares only the structure of an empty schema.
 - `createTestSchema` and the harness of `testing/` create the schema of each test with the history, so every test of the core and the worker runs on the schema that `migrateJobs` creates.
 
 ## Accepted limitations
