@@ -55,7 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         # The minimum and the newest supported major versions.
-        postgres: [15, 18]
+        postgres: [15, 19]
 
     services:
       postgres:
@@ -89,11 +89,11 @@ jobs:
 
       # The packed package is tested on one version of PostgreSQL: its tests check the build and the installation, not the SQL.
       - name: Build and test packed package
-        if: ${{ matrix.postgres == 18 }}
+        if: ${{ matrix.postgres == 19 }}
         run: bun run test:package
 
       - name: Build and test packed package on the minimum supported version of Node.js
-        if: ${{ matrix.postgres == 18 }}
+        if: ${{ matrix.postgres == 19 }}
         run: mise exec node@24 -- bun run test:package
 
       # The restart scenario starts a temporary cluster from the PostgreSQL binaries of the runner.
