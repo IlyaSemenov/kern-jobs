@@ -16,7 +16,7 @@ import { type Loop, maxTimerDelay, monotonicNow, startLoop } from "./loop"
 /**
  * Reason of the aborted signal of a handler, `signal.reason`, which `signal.throwIfAborted()` throws and an API that takes the signal, such as `fetch`, rejects with.
  */
-export class HandlerAbort extends brandErrorClass(Error, "kern-jobs.HandlerAbort") {
+export class HandlerAbort extends /* @__PURE__ */ brandErrorClass(Error, "kern-jobs.HandlerAbort") {
   override readonly name = "HandlerAbort"
 
   constructor(

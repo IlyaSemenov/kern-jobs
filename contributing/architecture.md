@@ -47,6 +47,9 @@ This document and its topics specify the SQL core, the producer API, and the wor
 Importing `kern-jobs` or `kern-jobs/testing` loads no database package (kern-db, kern-orm, or kern-migrations) or client library: these entries do not import them at runtime, and the statements of the main entry build their objects without `createStatement` of kern-db.
 The package test enqueues through the main entry, and records an enqueue and runs a handler through `kern-jobs/testing`, in a project that has none of them, since the build may move their code into a chunk that imports one.
 
+An error class that an entry point exports must extend `/* @__PURE__ */ brandErrorClass(Error, "kern-jobs.<class>")` of [fehler](https://github.com/IlyaSemenov/fehler#readme), or another base class in place of `Error`, so that `instanceof` [recognizes the errors of another copy](architecture/worker.md) of kern-jobs.
+Without the mark `@__PURE__`, bundlers such as esbuild keep the class in an application that does not use it.
+
 ## Database access
 
 The SQL core spans three directories under `src/`.

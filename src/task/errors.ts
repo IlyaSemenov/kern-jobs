@@ -7,7 +7,9 @@ import { delayRange, isDelay } from "./delay"
 // Keep the keys of `brandErrorClass`, and the fields that a worker reads from these errors, the same in every version, so that a worker recognizes the errors of another copy of kern-jobs.
 
 /** Error of a handler that fails its job for good, without retries, such as for a payload that cannot be processed. */
-export class TerminalError extends brandErrorClass(Error, "kern-jobs.TerminalError") {
+export class TerminalError
+  extends /* @__PURE__ */ brandErrorClass(Error, "kern-jobs.TerminalError")
+{
   override readonly name = "TerminalError"
 }
 
@@ -21,7 +23,7 @@ export interface RetryErrorOptions extends ErrorOptions {
  * Error of a handler that retries its job after a given delay, such as the one of a `Retry-After` header.
  * The failed attempt counts, so a job on its last attempt fails for good.
  */
-export class RetryError extends brandErrorClass(Error, "kern-jobs.RetryError") {
+export class RetryError extends /* @__PURE__ */ brandErrorClass(Error, "kern-jobs.RetryError") {
   override readonly name = "RetryError"
   /** Seconds until the retry. */
   readonly delay: number
@@ -40,7 +42,9 @@ export class RetryError extends brandErrorClass(Error, "kern-jobs.RetryError") {
  * An index is the position of an item in the payload of the job in its order as the handler, or the `runHandler` of the worker, gets it, before any code changes the array.
  * The failed items run again after the backoff of the task, as an error of the whole job would run them, and the job fails for good with them on its last attempt; after the abort of its signal by the stop of the worker, the job returns at once with them, and its attempt does not count.
  */
-export class BatchItemsError extends brandErrorClass(AggregateError, "kern-jobs.BatchItemsError") {
+export class BatchItemsError
+  extends /* @__PURE__ */ brandErrorClass(AggregateError, "kern-jobs.BatchItemsError")
+{
   override readonly name = "BatchItemsError"
   /** Indexes of the failed items, ascending; `errors` gives their errors in the same order. */
   readonly indexes: readonly number[]
