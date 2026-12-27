@@ -1,5 +1,16 @@
 # kern-jobs
 
+## 0.15.0
+
+### Minor Changes
+
+- 0303b8e: Require postgres.js 4.4.0 or later in the worker and `migrateJobs`.
+
+### Patch Changes
+
+- b42b1dc: Bump kern-orm to 0.53.0 and kern-migrations to 0.22.0.
+- d49688e: Fix `TerminalError`, `RetryError`, and `BatchItemsError` being handled as ordinary errors, and `instanceof HandlerAbort` being false, when an application loads several copies of kern-jobs, all of this version or later.
+
 ## 0.14.2
 
 ### Patch Changes
