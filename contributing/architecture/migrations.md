@@ -52,8 +52,9 @@ Then, when `notifications` is `true` or `false`, it turns the notifications of t
 
 ## Dependencies
 
-- kern-jobs depends on kern-migrations and kern-orm.
-  The kern-db version used by kern-orm must satisfy the peer dependency of kern-migrations.
+- kern-jobs depends on kern-migrations and kern-orm, and must take kern-db only through kern-orm, without a dependency of its own on it.
+- kern-db is a peer dependency of kern-migrations, so a package manager may give kern-migrations the kern-db of the application, also an older version, and kern-orm another copy.
+  Code that runs statements on the database of `getTargetDatabase` must therefore use `queryOn` of `kern-orm/db` rather than `query` of the database ([decision](../decisions/drivers/kern-db-drivers.md#cost)).
 - `kern-jobs/migrations` and `kern-jobs/worker` load kern-migrations, and the main entry does not.
 
 ## Tests

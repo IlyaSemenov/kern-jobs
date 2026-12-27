@@ -1,6 +1,7 @@
 // Checks the packed package as a consumer project installs it; the `test:package` script builds it first.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { type Consumer, createConsumer, pack, type PackedPackage } from "npm-consumer"
@@ -123,6 +124,38 @@ describe("a project without the dependencies of kern-jobs and a client library",
       expect(JSON.parse(stdout)).toEqual({ payloads: [{ productId: "1" }], handled: "1" })
     },
   )
+})
+
+describe("an application that depends on an older kern-db", () => {
+  let consumer: Consumer
+
+  beforeAll(async () => {
+    consumer = await createConsumer({
+      package: packed,
+      fixtures: join(import.meta.dirname, "older-database"),
+      dependencies: ["postgres", "graphile-worker"],
+      // Bun installs a copy of kern-db for kern-migrations and another one for kern-orm.
+      install: ["bun", "install", "--ignore-scripts"],
+      prepare: async dir => {
+        const file = join(dir, "package.json")
+        const manifest = JSON.parse(await readFile(file, "utf8"))
+        manifest.dependencies = { ...manifest.dependencies, "kern-db": "0.26.0" }
+        await writeFile(file, JSON.stringify(manifest))
+      },
+    })
+  }, 180_000)
+
+  afterAll(() => consumer?.dispose())
+
+  test.each(["node", "bun"])("migrates and transfers jobs on %s", async runtime => {
+    const { stdout } = await consumer.run(runtime, ["main.ts"])
+
+    expect(JSON.parse(stdout)).toEqual({
+      transferred: 1,
+      graphileSchemaDropped: true,
+      jobs: [{ task: "email.send", payload: { to: "cat" } }],
+    })
+  })
 })
 
 describe("the quickstart installed with npm", () => {

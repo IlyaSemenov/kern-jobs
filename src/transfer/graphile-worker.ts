@@ -6,6 +6,7 @@ import {
   identifier,
   isQueryError,
   param,
+  queryOn,
   sql,
   type SqlFragment,
   sqlText,
@@ -178,6 +179,7 @@ export async function transferGraphileWorkerJobs(
     )
   }
   const tasksByName = indexTasks(tasks)
+  // A database from another copy of kern-db rejects our SQL fragments and types, so use queryOn from the same copy that creates them.
   const database = getTargetDatabase(target)
   const transfer = new Transfer(database, schemaName)
   const emptyReport: GraphileWorkerTransferReport = {
@@ -352,7 +354,7 @@ function toArray<T>(value: T | readonly T[]): readonly T[] {
 
 /** Tells whether the schema of Graphile Worker exists, by its table of migrations, which Graphile Worker creates first. */
 async function hasGraphileSchema(database: Database, graphileSchemaName: string): Promise<boolean> {
-  return await database.query`
+  return await queryOn(database)`
     select to_regclass(${param(t.text, sqlText(identifier(graphileSchemaName, "migrations")))}) is not null`
     .comment(toStatementLabel("transfer:graphile-worker:schema"))
     .get(t.boolean)
@@ -363,7 +365,7 @@ async function checkGraphileRevision(
   database: Database,
   graphileSchemaName: string,
 ): Promise<void> {
-  const revision = await database.query`
+  const revision = await queryOn(database)`
     select max(id) from ${identifier(graphileSchemaName, "migrations")}`
     .comment(toStatementLabel("transfer:graphile-worker:revision"))
     .get(t.integer.nullable())
@@ -383,7 +385,7 @@ async function readAvailableJobs(
   database: Database,
   graphile: SqlFragment,
 ): Promise<GraphileWorkerJob[]> {
-  return await database.query`
+  return await queryOn(database)`
     with queues as (
       select q.id from ${graphile}._private_job_queues q
       where q.id in (select j.job_queue_id from ${graphile}._private_jobs j where ${isAvailableJob})
@@ -440,7 +442,7 @@ async function completeJobs(
   ids: readonly string[],
 ): Promise<void> {
   if (ids.length === 0) return
-  const deleted = await database.query`
+  const deleted = await queryOn(database)`
     select count(*)::int from ${graphile}.complete_jobs(${param(t.array(t.text), [...ids])}::bigint[])`
     .comment(toStatementLabel("transfer:graphile-worker:complete"))
     .get(t.integer)
@@ -458,7 +460,7 @@ const statementSnapshotLevels = new Set(["read committed", "read uncommitted"])
  * Throws an `Error` unless each statement of the transaction takes a snapshot of its own, so that the check of `dropEmptyGraphileSchema` sees the jobs that committed after the count of the report.
  */
 async function checkReadCommitted(database: Database): Promise<void> {
-  const isolation = await database.query`select current_setting('transaction_isolation')`
+  const isolation = await queryOn(database)`select current_setting('transaction_isolation')`
     .comment(toStatementLabel("transfer:graphile-worker:isolation"))
     .get(t.text)
   if (!statementSnapshotLevels.has(isolation)) {
@@ -482,16 +484,16 @@ async function dropEmptyGraphileSchema(
 ): Promise<boolean> {
   try {
     await database.transaction(async () => {
-      await database.query`
+      await queryOn(database)`
         lock table ${graphile}._private_tasks, ${graphile}._private_job_queues, ${graphile}._private_jobs
         in access exclusive mode nowait`.comment(toStatementLabel("transfer:graphile-worker:lock"))
       // At READ COMMITTED, the statement sees a job that committed after the count of the report.
-      const empty = await database.query`
+      const empty = await queryOn(database)`
         select not exists (select from ${graphile}._private_jobs)`
         .comment(toStatementLabel("transfer:graphile-worker:empty"))
         .get(t.boolean)
       if (!empty) throw new KeepGraphileSchema()
-      await database.query`drop schema ${graphile} cascade`.comment(
+      await queryOn(database)`drop schema ${graphile} cascade`.comment(
         toStatementLabel("transfer:graphile-worker:drop"),
       )
     })
@@ -512,7 +514,7 @@ async function createReport(
   skipped: ReadonlyMap<string, number>,
   transfer: Transfer,
 ): Promise<Omit<GraphileWorkerTransferReport, "graphileSchemaDropped">> {
-  const left = await database.query`
+  const left = await queryOn(database)`
     select tk.identifier,
       count(*)::int as remaining,
       (count(*) filter (where j.attempts >= j.max_attempts and (j.locked_at is null or j.locked_at < now() - ${staleLockAge})))::int as exhausted

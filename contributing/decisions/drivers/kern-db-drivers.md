@@ -30,5 +30,11 @@ Using a new database-layer API requires a kern-orm release that exposes it and a
 A process that only enqueues installs kern-db, which the main entry does not load.
 
 An application on kern-orm or kern-db may pass kern-jobs a value of another copy of kern-db: a driver of `kern-orm/db/postgres-js`, or its `Database` or `Db` to `migrateJobs`.
-`isDriver` and `isDatabase` of kern-db accept such a value, and nothing checks that its contract matches the copy of kern-jobs.
-Before 1.0, neither kern-jobs nor kern-db checks it, and no test covers mixed copies or installs with a single client: the packages are early prototypes without users, and these questions wait for 1.0.
+A package manager can share one copy when the version of the application is in the range of kern-jobs, but does not have to:
+
+- `isDriver` and `isDatabase` accept the values of another copy, and `instanceof` recognizes its errors, so a worker, `migrateJobs`, and `transferGraphileWorkerJobs` run on them.
+  `query` of a database rejects the SQL fragments and types of another copy, so kern-jobs runs its statements on the database of an application by `queryOn` of its own copy.
+- TypeScript rejects a `Database` or a `Db` of another copy as the target of `migrateJobs` and `transferGraphileWorkerJobs`, since `MigrationTarget` of kern-migrations names the SQL fragments of its own copy; a driver of another copy type-checks.
+
+kern-migrations and kern-orm may also get different copies within one installation of kern-jobs, since kern-db is a peer dependency of kern-migrations: a package manager may give it the kern-db of the application, also an older version than that of kern-orm.
+The package test covers such an installation.

@@ -64,6 +64,8 @@ Order concurrent transactions explicitly rather than by timing:
 - `fixtures/`: an application on node-postgres, with the dependencies linked from the repository.
 - `copies/`: an application whose package `shared/` has a copy of kern-jobs of its own.
 - `producer/`: a project that has the package without its dependencies.
+- `older-database/`: an application that depends on an older kern-db, installed with Bun.
 - `quickstart/`: a project that installs the package with npm.
 
-The last one installs the dependencies of the packed package from the registry and runs the quickstart of [docs/getting-started.md](../../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs the network and a user of `DATABASE_URL` that can create databases.
+The last two install the dependencies of the packed package from the registry, so they need the network.
+`quickstart/` runs the quickstart of [docs/getting-started.md](../../docs/getting-started.md), `tests/package/quickstart/quickstart.ts`, in a temporary database: it needs a user of `DATABASE_URL` that can create databases.
