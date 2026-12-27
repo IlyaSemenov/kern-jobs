@@ -46,8 +46,8 @@
   },
   "dependencies": {
     "fehler": "^2.4.0",
-    "kern-migrations": "^0.22.0",
-    "kern-orm": "^0.53.0"
+    "kern-migrations": "^1.0.0",
+    "kern-orm": "^1.0.0"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "^0.18.5",
