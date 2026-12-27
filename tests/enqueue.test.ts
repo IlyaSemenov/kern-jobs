@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import { createJobs, defineTask } from "kern-jobs"
 import { nodePostgresDriver } from "kern-jobs/drivers/node-postgres"
 import { migrateJobs } from "kern-jobs/migrations"
-import { createDatabase, createStatement } from "kern-orm/db"
+import { createDatabase } from "kern-orm/db"
+import * as t from "kern-orm/db/types"
 import type pg from "pg"
 
 import { createTestSchema, type TestSchema } from "../testing/database"
@@ -63,10 +64,9 @@ test("migrateJobs and createJobs use the schema kern_jobs by default", async () 
   const outcome = database.transaction(async () => {
     await migrateJobs(database)
     const { id } = await jobs.enqueue(indexProduct, { productId: "42" })
-    const { rows } = await database.execute(
-      createStatement(`select task from kern_jobs.job where id = $1::text::bigint`, [id]),
-    )
-    expect(rows).toEqual([["search.indexProduct"]])
+    const tasks =
+      await database.query`select task from kern_jobs.job where id = ${id}::bigint`.pluck(t.text)
+    expect(tasks).toEqual(["search.indexProduct"])
     throw rollback
   })
   await expect(outcome).rejects.toBe(rollback)

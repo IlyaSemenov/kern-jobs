@@ -44,7 +44,7 @@ This document and its topics specify the SQL core, the producer API, and the wor
 - `kern-jobs/drivers/postgres-js` and `kern-jobs/drivers/node-postgres`, `drivers/postgres-js.ts` and `drivers/node-postgres.ts`, give the driver of kern-db over each client, which the worker and `migrateJobs` take.
 - `kern-jobs/transfer/graphile-worker`, `transfer/graphile-worker.ts`, gives what moves the pending jobs of Graphile Worker into kern-jobs when an application switches to it: `transferGraphileWorkerJobs`.
 
-Importing `kern-jobs` or `kern-jobs/testing` loads no database package (kern-db, kern-orm, or kern-migrations) or client library: these entries do not import them at runtime, and the statements of the main entry build their objects without `createStatement` of kern-db.
+Importing `kern-jobs` or `kern-jobs/testing` loads no database package (kern-db, kern-orm, or kern-migrations) or client library: these entries do not import them at runtime, and `sql/statement.ts` builds the statements of the main entry without kern-db.
 The package test enqueues through the main entry, and records an enqueue and runs a handler through `kern-jobs/testing`, in a project that has none of them, since the build may move their code into a chunk that imports one.
 
 An error class that an entry point exports must extend `/* @__PURE__ */ brandErrorClass(Error, "kern-jobs.<class>")` of [fehler](https://github.com/IlyaSemenov/fehler#readme), or another base class in place of `Error`, so that `instanceof` [recognizes the errors of another copy](architecture/worker.md) of kern-jobs.

@@ -18,7 +18,8 @@ The column names, types, and nullability declared in `worker/db/tables/` must ma
 - A migration must keep the table and the columns used to [inspect jobs](administration.md) or [delete them from SQL](administration.md#delete-from-sql).
 - A function that a migration creates must have a SQL-standard body, `BEGIN ATOMIC`, which binds the objects of the schema at its creation, or name no object of the schema and fix its search path to `pg_catalog, pg_temp`, since a call runs with the `search_path` of its caller, which would otherwise give the operators of a PL/pgSQL body; a migration creates it by `createFunction` of kern-migrations.
 - A migration that adds a check constraint to a table that an earlier migration created must add it `NOT VALID` when the existing rows pass it by construction, such as of columns that it adds as null, since validating it scans the table under the lock that blocks its writes.
-- Each migration has a `down` that restores the structure before it, for the verification of the history; kern-jobs has no API that rolls a schema back.
+- Each migration must have a `down` that restores the structure before it, for the verification of the history; kern-jobs has no API that rolls a schema back.
+  A step that only changes rows has `down: null` when the structure before it accepts the changed rows, and `irreversible: true` when the change cannot be undone; `verifyMigrations` does not roll a migration with an irreversible step back.
 
 ### From 1.0
 
@@ -58,6 +59,7 @@ Then, when `notifications` is `true` or `false`, it turns the notifications of t
 ## Tests
 
 - `verifyMigrations` of kern-migrations applies each migration of the history, rolls it back to the structure before it, and applies it again.
+  With `outsideTransaction`, it also checks that the indexes that migrations build with `concurrently` give the same structure outside a transaction, as `migrateJobs` builds them on a pool.
 - A migration that changes existing rows has a migration test beside it, `<key>.migration-test.ts`, which `verifyMigrations` runs: it inserts rows before the migration and checks them after it, since the verification alone compares only the structure of an empty schema.
 - `createTestSchema` and the harness of `testing/` create the schema of each test with the history, so every test of the core and the worker runs on the schema that `migrateJobs` creates.
 

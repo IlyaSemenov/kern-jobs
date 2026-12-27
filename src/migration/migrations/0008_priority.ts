@@ -215,6 +215,8 @@ export default defineMigration([
   {
     up: `update job set payload = jsonb_set(payload, '{job,priority}', '0')
          where task like '%:failure' and jsonb_typeof(payload -> 'job') = 'object' and not ((payload -> 'job') ? 'priority')`,
+    // The versions before the column ignore the field.
+    down: null,
   },
   // Claiming jobs without a queue, level by level: the peek jumps between the priorities of the index, and a claim reads one priority by run_at.
   dropIndex("job", ["run_at"], {

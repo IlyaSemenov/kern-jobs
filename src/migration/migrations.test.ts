@@ -13,6 +13,7 @@ test("every migration applies, rolls back to the structure before it, and applie
   try {
     await verifyMigrations(testSchema.database, jobMigrations, {
       tests: new URL("./migrations/", import.meta.url),
+      outsideTransaction: true,
     })
   } finally {
     await testSchema.dispose()

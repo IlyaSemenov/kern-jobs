@@ -6,7 +6,6 @@ import { aliasOf, columnsOf, type DbSqlQueryTemplate, type Selectable } from "ke
 import {
   type Connection,
   createDatabase,
-  createStatement,
   type Database,
   type Driver,
   identifier,
@@ -117,8 +116,10 @@ export function withPauses(driver: Driver, schemaName: string, pauses: string[])
     replacePauseConditions(text, (name, condition) =>
       pauses.includes(name) ? `(select ${pauseCallText(schemaName, name)})` : condition,
     )
-  const rewriteStatement = ({ text, parameters }: SqlStatement) =>
-    createStatement(rewrite(text), parameters)
+  const rewriteStatement = (statement: SqlStatement) => ({
+    ...statement,
+    text: rewrite(statement.text),
+  })
   return {
     ...driver,
     execute: statement => driver.execute(rewriteStatement(statement)),
