@@ -11,7 +11,7 @@ Its core promises:
 - A terminal failure of a claim whose implementation has `onFailure` inserts exactly one job that runs it, of the failure task of its task, in the statement that records the failure, also when the reaper records it.
 - Deadlines are computed in SQL from the committed row, so concurrent producers and workers never move a lease or the debounce deadline of a window backwards, other than a batch that fills, which is due at once, and no enqueue moves a retry before the end of its backoff.
 
-The public API is not settled before 1.0 and may change in any release.
+What a version may change follows [Compatibility](architecture/compatibility.md).
 This document and its topics specify the SQL core, the producer API, and the worker runtime: the data model, operations, invariants, and accepted limitations.
 
 [Decisions](decisions.md) record the trade-offs between designs, with their alternatives and costs, and the contracts here link them.
@@ -64,6 +64,7 @@ Modules of `sql/` other than tests must not import kern-db or kern-orm, not even
 
 Module paths are relative to `src/`.
 
+- [Compatibility](architecture/compatibility.md): what a patch, a minor, and a major version may change in the API, the types, and the schema; it applies to every module.
 - [Data model](architecture/data-model.md): the table `job`, its states, indexes (including `job_scope_idx` for reads of one scope and `job_pending_task_idx` for the next run time of the tasks of a worker), and invariants, and the summary views `job_summary` and `job_priority_summary`; `sql/job-table.ts` and `sql/job.ts`.
 - [Migrations](architecture/migrations.md): the history of the migrations, which defines every object of the schema, `migrateJobs`, and the check of a schema by a worker; `migration/`.
 - [Notifications](architecture/notifications.md): the trigger function `notify_job` and the triggers `job_notify_insert` and `job_notify_update` of the job table, their channel, the setting of an installation by `migrateJobs`, the subscription of a worker, and the spacing of the claim cycles that notifications start; `migration/migrations/0011_job_notifications.ts`, `migration/migrate.ts`, and `worker/notifications.ts`.

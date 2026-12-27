@@ -1,5 +1,7 @@
 # Supported versions
 
+The [compatibility rules](../architecture/compatibility.md#dependencies-and-supported-versions) tell which minimum a minor version may raise.
+
 ## PostgreSQL
 
 - Support only PostgreSQL versions maintained by the PostgreSQL project, and state the minimum in [contributing/architecture/postgresql.md](../architecture/postgresql.md).

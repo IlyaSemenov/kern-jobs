@@ -17,6 +17,7 @@ Before starting a task, find the documents that cover it in the [project documen
 - Keep the entry points limited to explicit public exports, divided as [contributing/architecture.md](contributing/architecture.md#entry-points) describes.
 - Export from an entry every type that the inferred types of its public values reference, so that the declarations of a consumer module can name them; the package test emits such declarations.
 - Treat `package.json` exports and supported runtimes as public contracts.
+- Change the public API, the schema, and the data and protocols that concurrently running versions share only by the [compatibility rules](contributing/architecture/compatibility.md).
 - Name a directory of one concept in the singular, such as `parser/`, and a directory of like items in the plural, such as `rules/`.
 
 ## Design

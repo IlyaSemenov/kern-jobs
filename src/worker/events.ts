@@ -9,6 +9,8 @@ import type { FailOutcome, RequeueOutcome } from "./db/settlement"
  * - `lost`: the worker no longer holds the job, such as after its lease expired, and another worker may run it;
  * - `deadline`: the worker could not extend the lease of the job, such as without a connection, and the lease is about to end;
  * - `stop`: the worker stops.
+ *
+ * A minor version of kern-jobs may add a reason.
  */
 export type AbortReason = "lost" | "deadline" | "stop"
 

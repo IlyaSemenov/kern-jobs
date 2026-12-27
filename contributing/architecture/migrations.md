@@ -21,11 +21,12 @@ The column names, types, and nullability declared in `worker/db/tables/` must ma
 - Each migration must have a `down` that restores the structure before it, for the verification of the history; kern-jobs has no API that rolls a schema back.
   A step that only changes rows has `down: null` when the structure before it accepts the changed rows, and `irreversible: true` when the change cannot be undone; `verifyMigrations` does not roll a migration with an irreversible step back.
 
-### From 1.0
+### Compatibility with earlier versions
 
-These rules apply from kern-jobs 1.0; a migration of a 0.x release may break them.
+These rules hold for every migration after `0012_job_pending_task_index`, the last one of the schema of 1.0; the earlier ones may break them.
 
-- A migration must keep the producers and the workers of the previous version of kern-jobs working, their enqueues, claims, heartbeats, settlements, and reaper, since they run on the migrated schema during a rolling deploy.
+- A migration must keep the producers and the workers of every earlier 1.x version of kern-jobs working, their enqueues, claims, heartbeats, settlements, reaper, and schedules, since they run on the migrated schema during a rolling deploy, which may skip versions ([Compatibility](compatibility.md#schema-and-running-versions)).
+  So it only adds to what an earlier 1.x version uses: a new column of a table is nullable or has a default, and removing or renaming a column, a function, or a unique index that a statement of such a version names waits for a major version.
 - A migration that builds or drops an index of a table that an earlier migration created must do it with `concurrently` of `createIndex` and `dropIndex` of kern-migrations, since a plain `CREATE INDEX` blocks the writes of every enqueue, claim, and settlement while it builds; a migration creates the indexes of its own new table with the table.
 - A migration changes a function by `replaceFunction` of kern-migrations, which keeps its grants and the objects that depend on it, and restores the previous body on rollback, rather than drop and create it; a change that `replaceFunction` cannot make, such as of the parameters, recreates the function by `recreateFunction`, which keeps its owner and the privileges on it.
 
@@ -67,4 +68,6 @@ Then, when `notifications` is `true` or `false`, it turns the notifications of t
 ## Accepted limitations
 
 - No API removes the schema of kern-jobs.
-- No test runs the producers and the workers of the previous release on a schema that the current history migrated.
+- No test runs the producers and the workers of an earlier version on a schema that the current history migrated.
+  The first migration after `0012_job_pending_task_index` must add one, which runs the published kern-jobs 1.0.0 on the current schema.
+  Keep 1.0.0 in the test, and add each later published version that begins to use an object of the schema or a format of shared data that the versions of the test do not use.

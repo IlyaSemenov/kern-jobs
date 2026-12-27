@@ -10,7 +10,7 @@ import { nodePostgresDriver } from "kern-jobs/drivers/node-postgres"
 
 kern-db keeps the drivers and the tests of their contract, which covers what the worker relies on, such as the classes of errors and the release of connections, and the transactions that fail runs in.
 An application installs kern-jobs and its database client, and imports the driver from kern-jobs, so the worker runs on a driver of the copy of kern-db used by kern-orm.
-kern-orm selects the compatible minor line of kern-db.
+kern-orm selects the major line of kern-db.
 
 ## Alternatives
 

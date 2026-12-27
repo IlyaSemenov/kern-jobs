@@ -7,7 +7,7 @@ Schedule recurring jobs with cron, without duplicates across workers.
 
 It works with postgres.js, node-postgres, Orchid ORM, kern-orm, kern-db, or [another client](https://ilyasemenov.github.io/kern-jobs/database-clients#other-clients) that runs parameterized SQL.
 
-kern-jobs is in early development, and the API changes between minor versions.
+kern-jobs follows semantic versioning: see [what a new version can change](https://ilyasemenov.github.io/kern-jobs/operations/updating-kern-jobs#what-a-new-version-can-change).
 
 See the [documentation](https://ilyasemenov.github.io/kern-jobs/) and the [comparison](https://ilyasemenov.github.io/kern-jobs/comparison) with Graphile Worker and pg-boss.
 

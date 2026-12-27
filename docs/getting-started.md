@@ -1,9 +1,5 @@
 # Getting Started
 
-::: warning
-kern-jobs is in early development, and its API changes between minor versions.
-:::
-
 ## Install
 
 ::: code-group

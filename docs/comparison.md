@@ -26,13 +26,6 @@ Key capabilities:
 - [Scopes](./tasks/scopes) that separate the keys, queues, and schedules of parts of your application, such as tenants.
 - [Tests](./testing/) of enqueues and handlers without a database.
 
-## When kern-jobs does not fit
-
-Choose another queue when you need:
-
-- A dashboard.
-- A stable API: kern-jobs is in early development, and its API changes between minor versions.
-
 ## Features
 
 The matrix compares kern-jobs with Graphile Worker, pg-boss, and BullMQ on PostgreSQL.

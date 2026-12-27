@@ -39,6 +39,8 @@ export interface WorkerReaperOptions {
  * - `listen`: listening for the notifications of new jobs failed, and the worker finds jobs by its poll: the driver lost its listening connection or failed to reconnect, which it tries again, or the driver could not subscribe the worker at all, which the worker tries again only when it restarts;
  * - `release`: the driver failed to release a connection, or the lock of the id of the worker on it;
  * - `worker`: the worker itself failed unexpectedly and goes on.
+ *
+ * A minor version of kern-jobs may add a source.
  */
 export type WorkerErrorInfo =
   | {
