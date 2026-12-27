@@ -1,5 +1,16 @@
 # kern-jobs
 
+## 1.0.0
+
+### Major Changes
+
+- 8bc3456: The public API is stable as of 1.0: breaking changes require a new major version.
+
+### Patch Changes
+
+- 6059da1: Bump kern-orm and kern-migrations to 1.0.0.
+- 7e38cee: Fix `transferGraphileWorkerJobs` failing when the package manager installs several copies of kern-db, such as in an application that depends on an older version of it.
+
 ## 0.15.0
 
 ### Minor Changes
