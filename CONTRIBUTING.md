@@ -42,7 +42,7 @@ Run a script below with `bun run <script>`.
     - [Backlog](contributing/conventions/documentation/backlog.md): how to keep the items of the backlog.
     - [User documentation](contributing/conventions/documentation/user-documentation.md): how to write `README.md` and the pages and examples of the site in `docs/`.
   - [Testing](contributing/conventions/testing.md): where to place tests, how to write them, and what they need to run.
-  - [Supported versions](contributing/conventions/supported-versions.md): how to change the supported versions of PostgreSQL, Node.js, Bun, and TypeScript.
+  - [Supported versions](contributing/conventions/supported-versions.md): how to change the supported versions of PostgreSQL, database clients, Node.js, Bun, and TypeScript.
 - Development:
   - [Benchmarks](contributing/development/benchmarks.md): how to write and run the benchmarks, and how to compare revisions by them.
 - [Backlog](backlog.md): work to do, ideas, and questions to research.

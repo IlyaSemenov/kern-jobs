@@ -6,6 +6,7 @@ kern-jobs connects through the database client of your application in two ways:
   Pass it your client or the client of a transaction.
   You can also pass a function that returns the client of the current transaction: `createJobs` calls it each time it runs a statement.
 - The worker and `migrateJobs` take a driver that wraps the client: `postgresJsDriver` of `kern-jobs/drivers/postgres-js`, or `nodePostgresDriver` of `kern-jobs/drivers/node-postgres`.
+  Check the [supported client versions](./getting-started#install).
   The worker always runs outside the transactions of your application.
   `migrateJobs` on a driver runs outside them too, but with [kern-orm or kern-db](#kern-orm-and-kern-db) or [Orchid ORM](#orchid-orm), it can run in the current transaction instead.
 

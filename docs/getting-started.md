@@ -20,6 +20,9 @@ bun add kern-jobs postgres
 
 Install the database client of your application beside kern-jobs: postgres.js, as in this guide, or another one, such as node-postgres.
 
+kern-jobs supports postgres.js 4 (4.4.0 or newer) and node-postgres 8 (8.23.1 or newer).
+If your application uses an older version, upgrade the client even if your package manager gives no warning.
+
 kern-jobs runs on Node.js 24 or newer and Bun 1.4 or newer, with PostgreSQL 15 or newer.
 Use TypeScript 6.0 or newer.
 

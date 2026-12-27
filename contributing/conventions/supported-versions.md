@@ -8,6 +8,10 @@ The [compatibility rules](../architecture/compatibility.md#dependencies-and-supp
 - Test the minimum and the newest supported major versions in the matrix of `.github/workflows/test.yml`.
 - When the minimum becomes PostgreSQL 18, run the priority benchmarks of `src/worker/db/operations.bench.ts` on it, and if the plain peek still reads fewer buffers there, replace the recursive peek of `src/worker/db/claim.ts` by the plain form, as [the decision of claiming by levels](../decisions/claiming/priority-levels.md) describes.
 
+## Database clients
+
+- In the install section of [docs/getting-started.md](../../docs/getting-started.md), state the minimum versions of postgres.js and node-postgres required by the optional peer dependencies of kern-db.
+
 ## Runtimes
 
 - Declare the minimum versions of Node.js and Bun in `engines` of `package.json` and in the install section of [docs/getting-started.md](../../docs/getting-started.md).
