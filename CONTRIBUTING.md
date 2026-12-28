@@ -45,5 +45,6 @@ Run a script below with `bun run <script>`.
   - [Supported versions](contributing/conventions/supported-versions.md): how to change the supported versions of PostgreSQL, database clients, Node.js, Bun, and TypeScript.
 - Development:
   - [Benchmarks](contributing/development/benchmarks.md): how to write and run the benchmarks, and how to compare revisions by them.
+  - [Publishing the documentation site](contributing/development/publishing-docs.md): when the site is published, and how to publish it between releases.
 - [Backlog](backlog.md): work to do, ideas, and questions to research.
 - [Changesets](.changeset/README.md): how to describe a user-visible change for its release.
